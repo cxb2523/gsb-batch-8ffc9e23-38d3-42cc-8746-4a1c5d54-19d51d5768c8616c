@@ -1,0 +1,50 @@
+{
+  "name": "@pipegpu/core",
+  "version": "0.7.2",
+  "author": "axmand@qq.com",
+  "type": "module",
+  "exports": {
+    ".": {
+      "development": {
+        "types": "./index.ts",
+        "default": "./index.ts"
+      },
+      "types": "./build/index.es.d.ts",
+      "default": "./build/index.es.js"
+    }
+  },
+  "keywords": [
+    "webgpu",
+    "frame graph",
+    "shader graph"
+  ],
+  "files": [
+    "build/**/*"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest"
+  },
+  "devDependencies": {
+    "@vitest/browser": "^5.0.3",
+    "@vitest/browser-webdriverio": "^5.0.0",
+    "@vitest/coverage-istanbul": "^5.0.3",
+    "@webgpu/types": "^0.1.74",
+    "flatbuffers": "^25.9.23",
+    "lil-gui": "^0.21.0",
+    "typescript": "^6.0.3",
+    "unplugin-dts": "^1.1.2",
+    "vite": "^8.3.5",
+    "vitest": "^5.0.3",
+    "wgpu-matrix": "^3.4.2"
+  },
+  "dependencies": {
+    "wgsl_reflect": "^1.2.3"
+  }
+}
