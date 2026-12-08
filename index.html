@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<!--
+ Copyright 2026 Google LLC
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+     https://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+
+<html lang="en" data-theme-source="host">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Paint Studio</title>
+</head>
+<body class="studio-container">
+  <div id="app" class="studio-container">
+    <div id="app-root" class="studio-shell">
+      <!-- Zone 1: Compact Single-Row Top Bar (40px) -->
+      <header id="header-bar" class="zone-top"></header>
+
+      <!-- Zone 2: Progressive Contextual Strip (34px Tool Properties + Collapsible Local Gemini Refine) -->
+      <section id="zone-strip" class="zone-strip-wrap" aria-label="Tool controls">
+        <div id="property-bar" class="zone-strip"></div>
+        <div id="ai-refine-bar" class="ai-refine-strip" hidden></div>
+      </section>
+
+      <!-- Zone 3: Unoccluded Main Stage (Left Vertical Palette + Canvas + Inline Drawers) -->
+      <div id="workspace-body" class="zone-stage">
+        <aside id="toolbar-container" class="vertical-palette"></aside>
+        <main id="canvas-viewport-container" class="canvas-viewport-container"></main>
+        <aside id="layers-container" class="stage-drawer layers-drawer" hidden></aside>
+        <aside id="canvas-drawer" class="stage-drawer canvas-drawer" hidden></aside>
+        <aside id="files-drawer" class="stage-drawer files-drawer" hidden></aside>
+        <aside id="save-drawer" class="stage-drawer save-drawer" hidden></aside>
+      </div>
+
+      <!-- Zone 4: Unified Bottom Agent Dock (Exclusive to Main Coding Agent) -->
+      <footer id="agent-dock" class="zone-dock" aria-label="Agent handoff dock"></footer>
+    </div>
+  </div>
+
+  <!-- Persistent Screen-Reader Status Region -->
+  <div id="studio-live-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
