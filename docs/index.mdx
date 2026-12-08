@@ -1,0 +1,50 @@
+---
+title: "crt-shader"
+description: "CRT reconstruction for your images and scenes."
+sidebarTitle: "Gallery & quickstart"
+---
+
+import { ComparisonGallery } from "/snippets/ComparisonGallery.jsx";
+
+[JavaScript](/guides/vanilla) · [React](/guides/react) · [Three.js](/guides/three) · [R3F](/guides/r3f) · [WebGL](/guides/webgl) · [Agent instructions](/agents/PORTING)
+
+<ComparisonGallery />
+
+## Use it
+
+```sh
+npm install crt-shader
+```
+
+## Use it with an agent
+
+```sh
+npx skills add OutThisLife/crt-shader
+```
+
+Ask your agent to add CRT to an image, canvas or scene. The skill covers adapter selection, pixel preparation, color and cleanup. The [porting guide](/agents/PORTING) explains the shader stages for custom hosts. Agents can read the [docs index](https://crtshader.mintlify.site/llms.txt) or [full docs](https://crtshader.mintlify.site/llms-full.txt) as plain text.
+
+## Render an image
+
+```js
+import { createRuntime, prepareInput } from 'crt-shader';
+
+const image = new Image();
+image.src = '/sprite.png';
+await image.decode();
+
+const runtime = createRuntime();
+await runtime.render({
+  source: prepareInput(image),
+  output: document.querySelector('canvas'),
+  preset: 'reference',
+  width: 640,
+  height: 480,
+});
+
+// When removing the effect: runtime.dispose();
+```
+
+[Installation and optional peers](/installation) · [Options](/options) · [Compare integrations](/examples/adapters)
+
+[About the CRT reference](/examples/article) · [Image credits](/CREDITS). The MIT license covers the code; image licenses vary.

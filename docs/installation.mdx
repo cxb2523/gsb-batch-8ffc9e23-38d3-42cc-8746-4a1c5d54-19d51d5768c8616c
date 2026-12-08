@@ -1,0 +1,24 @@
+---
+title: "Install crt-shader"
+description: "Install the published package and choose the right optional peers for JavaScript, React, Three.js, pmndrs or React Three Fiber."
+---
+
+crt-shader 1.1.0 ships ES modules and TypeScript declarations. Rendering requires a browser with WebGL 2; module imports are safe during server-side rendering.
+
+```sh
+npm install crt-shader
+```
+
+The core has no React or Three.js dependency. Install the peers for the entry point you use:
+
+| Entry point | Additional dependencies |
+| --- | --- |
+| `crt-shader`, `crt-shader/webgl` | None |
+| `crt-shader/react` | `react`, `react-dom` |
+| `crt-shader/three` | `three` |
+| `crt-shader/postprocessing` | `three`, `postprocessing` |
+| `crt-shader/r3f` | `react`, `react-dom`, `three`, `postprocessing`, `@react-three/fiber`, `@react-three/postprocessing` |
+
+The [R3F example](/guides/r3f) also uses `@react-three/drei` for orbit controls. Use the versions in the example when reproducing it.
+
+Start with a [working JavaScript example](/guides/vanilla) or [choose another integration](/examples/adapters). Images preserve native pixels by default; opt into photo downsampling with `inputMode: 'photo'` and a numeric `inputResolution`.

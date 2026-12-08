@@ -1,0 +1,25 @@
+---
+title: "Choose an integration"
+description: "Choose a CRT adapter for a canvas, React image, Three.js scene, pmndrs composer or an existing WebGL texture pipeline."
+---
+
+import { AdapterComparison } from "/snippets/AdapterComparison.jsx";
+
+<AdapterComparison />
+
+crt-shader uses the same reconstruction across adapters. Choose the adapter that owns your application's renderer.
+
+<Columns cols={2}>
+<Card title="JavaScript" href="/guides/vanilla">Render to a canvas.</Card>
+<Card title="React" href="/guides/react">Render an image component.</Card>
+<Card title="Three.js" href="/guides/three">Add a native composer pass.</Card>
+<Card title="React Three Fiber" href="/guides/r3f">Add an R3F effect.</Card>
+<Card title="pmndrs" href="/guides/postprocessing">Use the postprocessing composer.</Card>
+<Card title="WebGL textures" href="/guides/webgl">Compose effects in a shared context.</Card>
+</Columns>
+
+## Image preparation
+
+Core and React read the 64 × 48 image directly. Scene adapters render at 384 × 288, then reduce to 64 × 48 before applying CRT. That filtering can change colors even when the final dimensions match.
+
+[Scene settings](/scenes) cover input resolution and color handling. [Options](/options) lists presets and overrides.
