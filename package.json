@@ -17,7 +17,8 @@
   ],
   "scripts": {
     "test": "node --test --test-concurrency=1 test/index.js test/demo.js test/old.js",
-    "bench": "node test/bench.js"
+    "bench": "node test/bench.js",
+    "probe": "node test/probe.js"
   },
   "repository": "dy/gl-waveform",
   "keywords": [

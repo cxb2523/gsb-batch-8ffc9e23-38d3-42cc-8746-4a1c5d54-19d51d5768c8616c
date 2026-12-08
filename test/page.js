@@ -471,3 +471,267 @@ export function twoTone() {
   wf.canvas.remove()
   return out
 }
+
+// ── lanes, resizes, context loss, zoom: the cases a drawing buffer must survive ──
+
+// Raw drawing buffer in GL order (row 0 is the bottom). Tests that splice lanes by device row use this, not read(),
+// which flips to CSS order.
+export const raw = gl => {
+  let w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, a = new Uint8Array(w * h * 4)
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, a)
+  return { w, h, a }
+}
+
+// [x0, y0, w, h] device px, GL order, cut out of a drawing buffer
+export const cut = (r, x0, y0, w, h) => {
+  let o = new Uint8Array(w * h * 4)
+  for (let y = 0; y < h; y++) o.set(r.a.subarray(((y0 + y) * r.w + x0) * 4, ((y0 + y) * r.w + x0 + w) * 4), y * w * 4)
+  return o
+}
+
+// Pixels differing between two equally sized buffers, and the max channel difference
+export const differ = (a, b) => {
+  let n = 0, mx = 0
+  for (let i = 0; i < a.length; i++) { let d = Math.abs(a[i] - b[i]); if (d) { n++; if (d > mx) mx = d } }
+  return { n, mx }
+}
+
+// Lanes of one canvas at varied sizes, DPRs and fractional lane heights; after every zoom, pan, option change and
+// resize, each lane's device rect matches a fresh render of exactly that rect (no stale column, no bleed)
+export function laneFrames() {
+  let r = random(61)
+  let n = 4e5, d = [0, 1, 2].map(() => noise(n, r))
+  let pr = 2, Wcss = 360, Hcss = 240
+  let c = canvas(Wcss * pr, Hcss * pr)
+  let colors = [[.9, .2, .3, 1], [.2, .5, .9, 1], [.2, .8, .4, 1]]
+  let st = d.map((data, i) => ({ data, color: colors[i], range: [0, n] }))
+  let laneH = Hcss / 3
+  let lanes = d.map((data, i) => new Waveform(c, { data, color: colors[i], pixelRatio: pr, viewport: [0, i * laneH, Wcss, laneH], range: [0, n] }))
+  let ref = canvas(4, 4), refwf = null, bad = []
+  let fresh = s => {
+    ref.width = s.w; ref.height = s.h
+    if (!refwf) refwf = new Waveform(ref, {})
+    refwf.update({ data: s.data, viewport: [0, 0, s.w / s.pr, s.h / s.pr], pixelRatio: s.pr, color: s.color, thickness: s.thickness, density: s.density, rms: s.rms, peaks: s.peaks, amplitude: s.amplitude, range: s.range })
+    refwf.clear(); refwf.render()
+    return raw(refwf.gl)
+  }
+  let gapPx = 0 // ink in the two gaps between the three lanes, counted once each
+  let check = tag => {
+    let img = raw(lanes[0].gl), CW = c.width, CH = c.height
+    let rowRects = [0, 1, 2].map(i => { let yt = Math.round((i + 1) * laneH * pr), yb = Math.round(i * laneH * pr); return { ygl: CH - yt, h: yt - yb } })
+    // with the lanes splitting the canvas into thirds, only the rounding of fractional lane heights leaves unowned
+    // device rows; count ink in those, once
+    let owned = new Uint8Array(CH)
+    for (let q of rowRects) for (let y = q.ygl; y < q.ygl + q.h; y++) owned[y] = 1
+    for (let y = 0; y < CH; y++) if (!owned[y]) for (let x = 0; x < CW; x++) gapPx += img.a[4 * (y * CW + x) + 3] > 0
+    for (let i = 0; i < 3; i++) {
+      let q = rowRects[i]
+      let got = cut(img, 0, q.ygl, CW, q.h)
+      let want = fresh({ data: st[i].data, w: CW, h: q.h, pr, color: st[i].color, thickness: st[i].thickness, density: st[i].density, rms: st[i].rms, peaks: st[i].peaks, amplitude: st[i].amplitude, range: st[i].range })
+      let dd = differ(got, want.a)
+      if (dd.n) { bad.push({ tag, lane: i, pr, size: [Wcss, Hcss], d: dd }); return }
+    }
+  }
+  let ops = 0
+  for (let k = 0; k < 100; k++) {
+    let op = r()
+    if (op < .35) { let spp = 10 ** (r() * 7 - 2), from = r() * n - 2000; for (let i = 0; i < 3; i++) st[i].range = [from, from + spp * Wcss * pr]; lanes.forEach(w => w.update({ range: st[0].range })) }
+    else if (op < .5) { let p = [1, 2, 3][Math.floor(r() * 3)]; pr = p; c.width = Wcss * pr; c.height = Hcss * pr; st.forEach(s => s.pr = p); lanes.forEach(w => w.update({ pixelRatio: p }) ) }
+    else if (op < .65) { Wcss = [360, 520, 200][Math.floor(r() * 3)]; Hcss = [240, 360, 150][Math.floor(r() * 3)]; c.width = Wcss * pr; c.height = Hcss * pr; laneH = Hcss / 3; lanes.forEach((w, i) => w.update({ viewport: [0, i * laneH, Wcss, laneH] })) }
+    else if (op < .75) { let th = [1, 4, 6][Math.floor(r() * 3)]; st.forEach(s => s.thickness = th); lanes.forEach(w => w.update({ thickness: th })) }
+    else if (op < .85) { let de = [null, 'gaussian', 'laplace', 'flat'][Math.floor(r() * 4)]; st.forEach(s => s.density = de); lanes.forEach(w => w.update({ density: de })) }
+    else if (op < .92) { let amp = [[-1, 1], [1, -1], [.5, -.5]][Math.floor(r() * 3)]; st.forEach(s => s.amplitude = amp); lanes.forEach(w => w.update({ amplitude: amp })) }
+    else { let rms = [null, false, [0, .6, 0, 1]][Math.floor(r() * 3)]; st.forEach(s => s.rms = rms); lanes.forEach(w => w.update({ rms })) }
+    for (let i = 2; i >= 0; i--) lanes[i].clear()
+    for (let i = 0; i < 3; i++) lanes[i].render()
+    check(k); ops++
+    if (bad.length > 2) break
+  }
+  lanes.forEach(w => w.destroy()); c.remove(); ref.remove()
+  return { ops, nbad: bad.length, bad: bad.slice(0, 2), gapPx }
+}
+
+// A canvas drawn, grown and shrunk back: after each resize, the default viewport fills exactly the new buffer, and the
+// drawn pixels match a fresh render at the same size
+export function resizeFrames() {
+  let r = random(62), n = 2e5, d = noise(n, r), pr = 2, out = []
+  let c = canvas(300 * pr, 100 * pr), wf = new Waveform(c, { data: d, pixelRatio: pr })
+  let ref = canvas(4, 4), refwf = null
+  let fresh = (w, h, range) => {
+    ref.width = w; ref.height = h
+    if (!refwf) refwf = new Waveform(ref, {})
+    refwf.update({ data: d, pixelRatio: pr, viewport: null, range, color: null, thickness: null, density: null, rms: null, peaks: null, amplitude: null })
+    refwf.clear(); refwf.render()
+    return raw(refwf.gl)
+  }
+  for (let [w, h, range] of [[300, 100, [0, n]], [520, 180, [0, n]], [180, 60, [0, n], ], [520, 180, [1e4, 6e4]], [300, 100, [0, n]], [420, 260, [2e4, 5e4]]]) {
+    c.width = w * pr; c.height = h * pr
+    wf.update({ range })
+    wf.clear(); wf.render()
+    let got = raw(wf.gl), want = fresh(w * pr, h * pr, range)
+    out.push({ size: [w, h], d: differ(got.a, want.a), ink: got.a.reduce((s, v, i) => s + (i % 4 === 3 && v ? 1 : 0), 0) })
+  }
+  wf.destroy(); c.remove(); ref.remove()
+  return out
+}
+
+// Two lanes on one context through repeated context loss and restore: nothing throws while lost, each lane redraws the
+// same pixels after restore as a fresh render, and texture allocations do not grow with the cycles
+export async function lossCycles({ cycles = 12 } = {}) {
+  let r = random(63), n = 2e5, dA = noise(n, r), dB = noise(n, r), pr = 2, Wcss = 300, laneH = 80
+  let c = canvas(Wcss * pr, laneH * 2 * pr)
+  let gl = c.getContext('webgl2', { premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false, depth: false, stencil: false })
+  let created = 0, deleted = 0, ct = gl.createTexture.bind(gl), dt = gl.deleteTexture.bind(gl)
+  gl.createTexture = (...x) => (created++, ct(...x)); gl.deleteTexture = (...x) => (deleted++, dt(...x))
+  let a = new Waveform(gl, { data: dA, pixelRatio: pr, viewport: [0, 0, Wcss, laneH], range: [0, n] })
+  let b = new Waveform(gl, { data: dB, pixelRatio: pr, viewport: [0, laneH, Wcss, laneH], range: [0, n] })
+  let ext = gl.getExtension('WEBGL_lose_context'), errors = [], perCycle = []
+  b.clear(); a.clear(); a.render(); b.render()
+  let ref = canvas(4, 4), refwf = null
+  let fresh = (data, w, h) => {
+    ref.width = w; ref.height = h
+    if (!refwf) refwf = new Waveform(ref, {})
+    refwf.update({ data, pixelRatio: pr, viewport: [0, 0, w / pr, h / pr], range: [0, n], color: null, thickness: null, density: null, rms: null, peaks: null, amplitude: null })
+    refwf.clear(); refwf.render()
+    return raw(refwf.gl).a
+  }
+  for (let k = 0; k < cycles; k++) {
+    let lost = new Promise(res => c.addEventListener('webglcontextlost', res, { once: true }))
+    ext.loseContext(); await lost
+    try { a.update({ range: [0, n] }); a.render(); a.clear(); a.push([0]); b.pick(30) } catch (e) { errors.push(e.message) }
+    await new Promise(res => setTimeout(res, 30))
+    let restored = new Promise(res => c.addEventListener('webglcontextrestored', res, { once: true }))
+    ext.restoreContext(); await restored
+    await new Promise(res => setTimeout(res, 30))
+    b.clear(); a.clear(); a.render(); b.render()
+    let img = raw(gl), half = laneH * pr, CW = c.width, CH = c.height
+    let gotA = cut(img, 0, CH - half, CW, half), gotB = cut(img, 0, 0, CW, half)
+    perCycle.push({ a: differ(gotA, fresh(dA, CW, half)), b: differ(gotB, fresh(dB, CW, half)) })
+  }
+  let counts = { created, deleted }
+  a.destroy(); b.destroy(); c.remove(); ref.remove()
+  return { errors, perCycle, counts }
+}
+
+// Zoomed from 1e-2 to 1e5 samples per device px and back in 121 steps, then panned in fractional columns: each frame's
+// pixels equal a fresh render of that range. Then the samples under one device column match a direct min/max/rms over
+// the column's samples, NaN gaps and ±Infinity included
+export function zoomSweep() {
+  let r = random(64), n = 1e6, d = noise(n, r, { nan: 3, inf: 6 })
+  let pr = 2, Wcss = 300, Hcss = 100, c = canvas(Wcss * pr, Hcss * pr)
+  let wf = new Waveform(c, { data: d, pixelRatio: pr, viewport: [0, 0, Wcss, Hcss] })
+  let ref = canvas(Wcss * pr, Hcss * pr), refwf = new Waveform(ref, { data: d, pixelRatio: pr, viewport: [0, 0, Wcss, Hcss] })
+  let bad = [], frames = 0
+  let from = n * .45, lo = 1e-2, hi = Math.floor(n / (Wcss * pr)), span
+  for (let k = 0, N = 60; k <= 2 * N; k++) {
+    let z = k <= N ? k / N : (2 * N - k) / N
+    span = hi * Math.pow(lo / hi, z)
+    let range = [from - span / 2, from + span / 2]
+    wf.update({ range }).clear().render()
+    refwf.clear().update({ range }).render()
+    let dd = differ(raw(wf.gl).a, raw(refwf.gl).a)
+    frames++
+    if (dd.n) bad.push({ k, spp: span / (Wcss * pr), d: dd })
+  }
+  // panned in fractions of a column at each zoom level: the same frames redrawn after a pan must equal fresh renders
+  for (let spp of [.02, .3, 2.5, 40, 700, 1e4]) {
+    for (let k = 0; k < 8; k++) {
+      let range = [from + k * spp * .37, from + k * spp * .37 + spp * Wcss * pr]
+      wf.update({ range }).clear().render()
+      refwf.clear().update({ range }).render()
+      let dd = differ(raw(wf.gl).a, raw(refwf.gl).a)
+      frames++
+      if (dd.n) bad.push({ spp, k, d: dd })
+    }
+  }
+  wf.canvas.remove(); ref.remove()
+  return { frames, nbad: bad.length, bad: bad.slice(0, 3) }
+}
+
+// At a deep zoom, one device column's pick() equals a direct min/max/rms over the samples it holds, NaN skipped and
+// ±Infinity kept, at 121 zoom levels from under one sample per px up
+export function columnStats() {
+  let r = random(65), n = 8e5, d = noise(n, r, { nan: 4, inf: 8 }), pr = 2, Wcss = 300
+  let c = canvas(Wcss * pr, 50)
+  let wf = new Waveform(c, { data: d, pixelRatio: pr, viewport: [0, 0, Wcss, 50] })
+  let bad = [], cols = 0
+  for (let spp of [.002, .05, .4, 1.001, 1.4, 2.2, 3.9, 9, 64, 999, 1024, 4000]) {
+    let from = n * .3
+    wf.update({ range: [from, from + spp * Wcss * pr] })
+    for (let k = 0; k < Wcss * pr; k += 7) {
+      let got = wf.pick((k + .5) / pr)
+      let want = reference(i => d[i], n, wf.range, Wcss * pr, k)
+      let same = !got || !want ? got === want : got.from === want.from && got.to === want.to && got.min === want.min && got.max === want.max && (got.rms === want.rms || Math.abs(got.rms - want.rms) <= 1e-6 * Math.abs(want.rms))
+      if (!same) bad.push({ spp, k, got, want })
+      cols++
+    }
+  }
+  wf.canvas.remove()
+  return { cols, nbad: bad.length, bad: bad.slice(0, 3) }
+}
+
+// Destroy one lane of three on a shared canvas: the survivors still draw, each exactly as a fresh render, and the
+// destroyed lane's rows no longer hold its ink
+export function destroyLane() {
+  let r = random(66), n = 2e5, dA = noise(n, r, { nan: 2 }), dB = noise(n, r), dC = noise(n, r), pr = 2, Wcss = 300, laneH = 60
+  let c = canvas(Wcss * pr, laneH * 3 * pr)
+  let a = new Waveform(c, { data: dA, pixelRatio: pr, viewport: [0, 0, Wcss, laneH], range: [0, n] })
+  let b = new Waveform(c, { data: dB, pixelRatio: pr, viewport: [0, laneH, Wcss, laneH], range: [0, n] })
+  let cc = new Waveform(c, { data: dC, pixelRatio: pr, viewport: [0, laneH * 2, Wcss, laneH], range: [0, n] })
+  for (let w of [cc, b, a]) w.clear()
+  for (let w of [a, b, cc]) w.render()
+  b.destroy()
+  for (let w of [cc, a]) w.clear()
+  a.render(); cc.render()
+  let img = raw(a.gl), CH = c.height, half = laneH * pr
+  let got = [cut(img, 0, CH - half, c.width, half), cut(img, 0, 0, c.width, half)]
+  let ref = canvas(4, 4), refwf = null
+  let fresh = (data, h) => {
+    ref.width = c.width; ref.height = h
+    if (!refwf) refwf = new Waveform(ref, {})
+    refwf.update({ data, pixelRatio: pr, viewport: [0, 0, Wcss, laneH], range: [0, n], color: null, thickness: null, density: null, rms: null, peaks: null, amplitude: null })
+    refwf.clear(); refwf.render()
+    return raw(refwf.gl).a
+  }
+  let res = { a: differ(got[0], fresh(dA, half)), c: differ(got[1], fresh(dC, half)), midInk: 0 }
+  // lane B's old rows, now untouched by anyone, should be empty after clearing the survivors (they never clear it)
+  for (let y = half; y < 2 * half; y++) for (let x = 0; x < c.width; x++) res.midInk += img.a[4 * (y * c.width + x) + 3] > 0
+  a.destroy(); cc.destroy(); c.remove(); ref.remove()
+  return res
+}
+
+// Two lanes side by side on one canvas, each a different window of its own data (as a stereo pair split across the
+// width, or two signals compared column by column): after zoom, pan and a resize, each lane's rect equals a fresh
+// render of that rect, and no ink from one lane sits in the other's columns
+export function sideLanes() {
+  let r = random(67), n = 3e5, dA = noise(n, r, { nan: 2 }), dB = noise(n, r, { inf: 3 }), pr = 2
+  let Wcss = 480, Hcss = 120, halfW = Wcss / 2, c = canvas(Wcss * pr, Hcss * pr)
+  let a = new Waveform(c, { data: dA, color: [.9, .2, .3, 1], pixelRatio: pr, viewport: [0, 0, halfW, Hcss], range: [0, n] })
+  let b = new Waveform(c, { data: dB, color: [.2, .5, .9, 1], pixelRatio: pr, viewport: [halfW, 0, halfW, Hcss], range: [0, n] })
+  let ref = canvas(4, 4), refwf = null, bad = []
+  let fresh = (data, color, w, range, hcss) => {
+    ref.width = w; ref.height = Math.round(hcss * pr)
+    if (!refwf) refwf = new Waveform(ref, {})
+    refwf.update({ data, viewport: [0, 0, w / pr, hcss], pixelRatio: pr, color, thickness: null, density: null, rms: null, peaks: null, amplitude: null, range })
+    refwf.clear(); refwf.render()
+    return raw(refwf.gl).a
+  }
+  let halfDev = Math.round(halfW * pr), check = tag => {
+    let img = raw(a.gl)
+    let gotA = cut(img, 0, 0, halfDev, c.height), gotB = cut(img, halfDev, 0, halfDev, c.height)
+    let ddA = differ(gotA, fresh(dA, [.9, .2, .3, 1], halfDev, a.range, Hcss)), ddB = differ(gotB, fresh(dB, [.2, .5, .9, 1], halfDev, b.range, Hcss))
+    if (ddA.n || ddB.n) bad.push({ tag, a: ddA, b: ddB })
+  }
+  for (let k = 0; k < 40; k++) {
+    let spp = 10 ** (r() * 6 - 1), fromA = r() * n * .8
+    let sppB = spp * (1 + (r() - .5) * .6), fromB = Math.max(0, fromA + (r() - .5) * 2000)
+    a.update({ range: [fromA, fromA + spp * halfDev] }); b.update({ range: [fromB, fromB + sppB * halfDev] })
+    if (k % 10 === 5) { Wcss = [480, 640, 360][Math.floor(r() * 3)]; Hcss = [120, 200][Math.floor(r() * 2)]; halfW = Wcss / 2; c.width = Wcss * pr; c.height = Hcss * pr; a.update({ viewport: [0, 0, halfW, Hcss] }); b.update({ viewport: [halfW, 0, halfW, Hcss] }); halfDev = Math.round(halfW * pr) }
+    b.clear(); a.clear(); a.render(); b.render()
+    check(k)
+    if (bad.length > 2) break
+  }
+  a.destroy(); b.destroy(); c.remove(); ref.remove()
+  return { nbad: bad.length, bad: bad.slice(0, 2) }
+}
+

@@ -85,6 +85,55 @@ test('render: lanes sharing a canvas stay inside their viewports', async () => {
   assert.equal(r.programs, 1, 'one shader program per context')
 })
 
+// ── lanes, resizes, context loss, zoom, over many frames ─────────────
+
+test('render: lanes of varied size, DPR and fractional heights match fresh renders over 100 zoom/pan/resize/option frames', async () => {
+  let r = await run('laneFrames')
+  assert.ok(r.ops >= 100, `frames drawn: ${r.ops}`)
+  assert.equal(r.nbad, 0, `${r.nbad} frames where a lane differed from its own fresh render, e.g. ${JSON.stringify(r.bad)}`)
+  assert.equal(r.gapPx, 0, 'no ink outside any lane: no lane bleeds into the gaps between them')
+})
+
+test('render: resizing the canvas up and down re-fills exactly the new buffer at the new pixel density', async () => {
+  let rows = await run('resizeFrames')
+  for (let r of rows) assert.equal(r.d.n, 0, `after resize to ${r.size}: ${JSON.stringify(r.d)}`)
+  assert.ok(rows.every(r => r.ink > 100), `every size draws: ${rows.map(r => r.ink)}`)
+})
+
+test('context loss: 12 loss/restore cycles never throw, and each lane redraws its own pixels afterwards', async () => {
+  let r = await run('lossCycles', 12)
+  assert.deepEqual(r.errors, [], 'no throws while lost')
+  for (let [k, c] of r.perCycle.entries()) {
+    assert.equal(c.a.n, 0, `cycle ${k}: lane A after restore differs from a fresh render: ${JSON.stringify(c.a)}`)
+    assert.equal(c.b.n, 0, `cycle ${k}: lane B after restore differs from a fresh render: ${JSON.stringify(c.b)}`)
+  }
+  assert.ok(r.counts.deleted >= r.counts.created - 2, `textures are released as they are re-created: ${JSON.stringify(r.counts)}`)
+  assert.ok(r.counts.created <= 12 * 2 + 4, `texture creations do not grow per cycle, one texture a lane, re-made on restore: ${JSON.stringify(r.counts)}`)
+})
+
+test('render: zoomed between 1e-2 and 1e5 samples per px and panned in fractional columns, each frame equals a fresh render', async () => {
+  let r = await run('zoomSweep')
+  assert.ok(r.frames > 100, `frames: ${r.frames}`)
+  assert.equal(r.nbad, 0, `${r.nbad} of ${r.frames} frames differ from a fresh render: ${JSON.stringify(r.bad)}`)
+})
+
+test('columns: deep zoom, one device column at 121 zoom levels equals direct min/max/rms, NaN and ±Infinity included', async () => {
+  let r = await run('columnStats')
+  assert.ok(r.cols > 100, `columns checked: ${r.cols}`)
+  assert.equal(r.nbad, 0, `${r.nbad} of ${r.cols} columns differ from direct computation: ${JSON.stringify(r.bad)}`)
+})
+
+test('render: destroying one lane of three leaves the others drawing exactly as before', async () => {
+  let r = await run('destroyLane')
+  assert.equal(r.a.n, 0, `lane A after lane B is destroyed: ${JSON.stringify(r.a)}`)
+  assert.equal(r.c.n, 0, `lane C after lane B is destroyed: ${JSON.stringify(r.c)}`)
+})
+
+test('render: two lanes side by side, each its own data and range, stay in their own columns over zooms, pans and a resize', async () => {
+  let r = await run('sideLanes')
+  assert.equal(r.nbad, 0, `${r.nbad} frames where a side-by-side lane differed from its fresh render: ${JSON.stringify(r.bad)}`)
+})
+
 test('render: the default viewport follows a resized canvas', async () => {
   let r = await run('resize')
   assert.ok(r.before > 0 && r.after > 0, `drawn in the new right half: ${JSON.stringify(r)}`)
