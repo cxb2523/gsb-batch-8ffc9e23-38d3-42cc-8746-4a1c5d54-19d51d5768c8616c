@@ -610,6 +610,10 @@ interface OffsetQuality {
 
 Warnings can include empty results, non-finite bounds, self-intersections, unexpected area changes, containment errors, center shift, and distance collapse. Pass the actual `join`, `cap`, and `stroke` values to `analyze` so expected bevel joins and butt caps are not reported as distance collapse.
 
+For `offsetStroke`, distance-collapse diagnostics use a coverage contract instead of boundary-distance heuristics: the generated outline must cover the stroke centerline and both width rails. The inner boundary of a stroke ring legitimately approaches the centerline around tight bends, at caps, and at joins, so those geometries never produce a false warning; an outline that actually loses the requested width still does.
+
+Inward offsets of closed geometry follow the morphological erosion contract. At distance `d`, the result contains exactly the source points whose clearance from the source boundary is at least `d`, so outer shells, holes, and nested islands stay correctly layered while each survives. A stepwise inward series is area-monotonic, and once a region is fully eroded it stays empty: later, larger distances cannot resurrect contours. When the contour construction cannot satisfy this contract, the library falls back to boundary-buffer erosion (or an empty result when no point keeps the requested clearance).
+
 ### Browser Usage
 
 For browser pages, load Paper.js first and then the browser build:

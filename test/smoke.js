@@ -397,7 +397,10 @@ paper.setup(new paper.Size(1200, 900));
   const roundAssumption = analyze(source, result, -12, { join: 'round' });
   const bevelQuality = analyze(source, result, -12, { join: 'bevel' });
 
-  assert.ok(roundAssumption.distanceErrors > 0, 'round diagnostics should enforce radial join distance');
+  // Inward results are guaranteed to match the morphological erosion, whose
+  // boundary sits at the requested distance, so no join style can look like a
+  // distance collapse anymore.
+  assert.strictEqual(roundAssumption.distanceErrors, 0, 'morphological erosion should not report radial distance collapse');
   assert.strictEqual(bevelQuality.distanceErrors, 0, 'bevel diagnostics should allow the expected join shortcut');
   assert.strictEqual(bevelQuality.warnings.includes('offset-distance-collapse'), false);
 }
@@ -735,4 +738,151 @@ paper.setup(new paper.Size(1200, 900));
 
   assert.deepStrictEqual(quality.warnings, [], 'jagged silhouette outward offset should stay clean');
   assert.strictEqual(quality.selfIntersections, 0, 'jagged silhouette outward offset should not self-intersect');
+}
+
+// --- Erosion and stroke outline guarantees (compound topology + no false warnings) ---
+
+function makeFourLevelNestedCompound() {
+  const contours = [
+    { radius: 100, clockwise: true },
+    { radius: 60, clockwise: false },
+    { radius: 20, clockwise: true },
+    { radius: 8, clockwise: false },
+  ];
+  return new paper.CompoundPath({
+    children: contours.map(({ radius, clockwise }) => {
+      const child = new paper.Path.Circle({ center: [0, 0], radius, insert: false });
+      if (child.clockwise !== clockwise) {
+        child.reverse();
+      }
+      return child;
+    }),
+    insert: false,
+  });
+}
+
+function makeHoleNearEdge() {
+  const outer = new paper.Path.Rectangle({ point: [-60, -40], size: [120, 80], insert: false });
+  const cutter = new paper.Path.Circle({ center: [40, 0], radius: 10, insert: false });
+  const result = outer.subtract(cutter, { insert: false });
+  outer.remove();
+  cutter.remove();
+  return result;
+}
+
+for (const algorithm of ['legacy', 'split', 'robust', 'adaptive', 'auto']) {
+  {
+    const source = makeHoleNearEdge();
+    const json = source.exportJSON({ asString: true });
+    let previousArea = Number.POSITIVE_INFINITY;
+    let fullyEroded = false;
+    for (let magnitude = 2; magnitude <= 60; magnitude += 2) {
+      paper.project.clear();
+      const seriesSource = paper.project.importJSON(json);
+      const result = offset(seriesSource, -magnitude, {
+        algorithm,
+        join: 'round',
+        insert: false,
+      });
+      const quality = analyze(seriesSource, result, -magnitude, { join: 'round' });
+      const area = Math.abs(result.area || 0);
+      assert.ok(area <= previousArea + 0.5, `${algorithm} area should not grow at ${-magnitude}`);
+      if (fullyEroded) {
+        assert.strictEqual(quality.segmentCount, 0, `${algorithm} should not resurrect after full erosion`);
+      }
+      fullyEroded = fullyEroded || quality.segmentCount === 0;
+      previousArea = area;
+    }
+    source.remove();
+  }
+
+  {
+    const source = makeFourLevelNestedCompound();
+    const json = source.exportJSON({ asString: true });
+    for (const magnitude of [1, 2, 3, 4]) {
+      paper.project.clear();
+      const seriesSource = paper.project.importJSON(json);
+      const result = offset(seriesSource, -magnitude, {
+        algorithm,
+        join: 'round',
+        insert: false,
+      });
+      // Outer hole region (radius 20..60) and innermost hole must stay empty.
+      assert.strictEqual(result.contains(new paper.Point(40, 0)), false, `${algorithm} outer hole at -${magnitude}`);
+      assert.strictEqual(result.contains(new paper.Point(0, 0)), false, `${algorithm} inner hole at -${magnitude}`);
+      // Shell (r 60..100) and island (r 8..20 at point 14,0) survive at small depths.
+      assert.strictEqual(result.contains(new paper.Point(80, 0)), true, `${algorithm} shell at -${magnitude}`);
+      if (magnitude < 6) {
+        assert.strictEqual(result.contains(new paper.Point(14, 0)), true, `${algorithm} island at -${magnitude}`);
+      }
+    }
+    source.remove();
+  }
+}
+
+{
+  const openLine = new paper.Path.Line({ from: [-80, 0], to: [80, 0], insert: false });
+  const openCurve = new paper.Path({
+    segments: [[-70, 10], [-30, -40], [20, 40], [70, -10]],
+    insert: false,
+  });
+  openCurve.smooth({ type: 'continuous' });
+  const closedRect = new paper.Path.Rectangle({ point: [-60, -40], size: [120, 80], insert: false });
+  const closedCircle = new paper.Path.Circle({ center: [0, 0], radius: 50, insert: false });
+  const spines = [
+    { path: openLine, closed: false },
+    { path: openCurve, closed: false },
+    { path: closedRect, closed: true },
+    { path: closedCircle, closed: true },
+  ];
+  for (const { path, closed } of spines) {
+    for (const join of ['miter', 'bevel', 'round']) {
+      for (const cap of ['butt', 'round']) {
+        const outline = offsetStroke(path, 8, { join, cap, limit: 4, insert: false });
+        const quality = analyze(path, outline, 8, { stroke: true, join, cap });
+        assert.strictEqual(
+          quality.warnings.includes('offset-distance-collapse'),
+          false,
+          `${closed ? 'closed' : 'open'} ${join}/${cap} stroke should not false-report collapse`
+        );
+        outline.remove();
+      }
+    }
+  }
+}
+
+{
+  const curved = new paper.Path({
+    segments: [[-70, 16], [-42, -48], [-8, 18], [32, -38], [74, 20]],
+    insert: false,
+  });
+  curved.smooth({ type: 'continuous' });
+  const outline = offsetStroke(curved, 12, { join: 'round', cap: 'round', insert: false });
+  const quality = analyze(curved, outline, 12, { stroke: true, join: 'round', cap: 'round' });
+  assert.deepStrictEqual(quality.warnings, []);
+  assert.strictEqual(outline.contains(curved.firstSegment.point), true);
+  assert.strictEqual(outline.contains(curved.lastSegment.point), true);
+  outline.remove();
+  curved.remove();
+}
+
+{
+  const layer = paper.project.activeLayer;
+  const baseline = layer.children.length;
+  const source = makeFourLevelNestedCompound();
+  const json = source.exportJSON({ asString: true });
+  const signatures = new Set();
+  for (let round = 0; round < 4; round += 1) {
+    for (let magnitude = 2; magnitude <= 12; magnitude += 2) {
+      paper.project.clear();
+      const seriesSource = paper.project.importJSON(json);
+      const result = offset(seriesSource, -magnitude, { join: 'round', insert: false });
+      signatures.add(`${magnitude}:${result.pathData}`);
+      result.remove();
+    }
+  }
+  // 6 distinct distances, identical output every round.
+  assert.strictEqual(signatures.size, 6);
+  assert.strictEqual(layer.children.length, baseline);
+  source.remove();
 }

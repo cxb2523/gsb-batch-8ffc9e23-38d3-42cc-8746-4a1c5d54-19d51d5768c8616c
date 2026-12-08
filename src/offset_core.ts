@@ -441,6 +441,99 @@ function makeRoundCap(from: paper.Segment, to: paper.Segment, offset: number) {
   return arc.segments;
 }
 
+/**
+ * The arc-based round cap can fall short of the spine endpoint when the spine
+ * curves into the cap, leaving the endpoint outside its own stroke outline.
+ * Guarantee the round-cap contract by unioning a radius-|offset| disk centered
+ * on each open endpoint; the disk adds area only where the arc missed.
+ */
+function repairRoundCaps(outline: PathType, source: paper.Path, halfWidth: number): PathType {
+  if (source.closed || source.segments.length < 2) {
+    return outline;
+  }
+  const endpoints = [source.firstSegment.point, source.lastSegment.point];
+  let repaired = outline;
+  endpoints.forEach((center) => {
+    const disk = new paper.Path.Circle({ center, radius: halfWidth, insert: false });
+    const next = repaired.unite(disk, { insert: false }) as PathType;
+    repaired.remove();
+    disk.remove();
+    repaired = next;
+  });
+  return repaired;
+}
+
+/**
+ * Ground-truth stroke outline: the union of radius-halfWidth primitives along
+ * the flattened spine. Round caps use full capsules (rectangle plus two
+ * half-disks); butt caps use flat-ended rectangles so the outline stops exactly
+ * at each open endpoint. Used only when the contour-based outline fails the
+ * coverage contract.
+ */
+function buildCapsuleStroke(source: paper.Path, halfWidth: number, cap: StrokeCapType): PathType {
+  if (source.closed) {
+    const buffer = makeBoundaryBuffer(source, halfWidth);
+    return buffer ? normalize(buffer) : new paper.Path({ insert: false });
+  }
+  const flatness = Math.max(0.01, Math.min(halfWidth * 0.02, 0.5));
+  const flattened = source.clone({ insert: false }) as paper.Path;
+  flattened.flatten(flatness);
+  const parts = new Array<paper.Path>();
+  flattened.segments.forEach((segment) => {
+    const next = segment.next;
+    if (!next) {
+      return;
+    }
+    const delta = next.point.subtract(segment.point);
+    if (delta.length <= 1e-8) {
+      return;
+    }
+    const direction = delta.normalize(halfWidth);
+    const normal = direction.rotate(90, new paper.Point(0, 0));
+    if (cap === 'round') {
+      const capsule = new paper.Path({ segments: [segment.point.add(normal)], insert: false });
+      capsule.lineTo(next.point.add(normal));
+      capsule.arcTo(next.point.add(direction), next.point.subtract(normal));
+      capsule.lineTo(segment.point.subtract(normal));
+      capsule.arcTo(segment.point.subtract(direction), segment.point.add(normal));
+      capsule.closed = true;
+      parts.push(capsule);
+    } else {
+      const rectangle = new paper.Path({
+        segments: [
+          segment.point.add(normal),
+          next.point.add(normal),
+          next.point.subtract(normal),
+          segment.point.subtract(normal),
+        ],
+        closed: true,
+        insert: false,
+      });
+      parts.push(rectangle);
+    }
+  });
+  flattened.remove();
+  if (parts.length === 0) {
+    return new paper.Path({ insert: false });
+  }
+  let level = parts as PathType[];
+  while (level.length > 1) {
+    const nextLevel = new Array<PathType>();
+    for (let i = 0; i < level.length; i += 2) {
+      if (i + 1 === level.length) {
+        nextLevel.push(level[i]);
+        continue;
+      }
+      const united = level[i].unite(level[i + 1], { insert: false }) as PathType;
+      level[i].remove();
+      level[i + 1].remove();
+      nextLevel.push(united);
+    }
+    level = nextLevel;
+  }
+  return normalize(level[0]);
+}
+
 function connectSide(outer: PathType, inner: paper.Path, offset: number, cap: StrokeCapType): paper.Path {
   if (outer instanceof paper.CompoundPath) {
     let cs = outer.children.map((c) => ({ c, a: Math.abs((c as paper.Path).area) }));
@@ -481,7 +574,24 @@ function offsetSimpleStroke(path: paper.Path, offset: number, join: StrokeJoinTy
         final = final.subtract(hole, { insert: false }) as PathType;
       }
     }
-    return cleanupStrokeOutline(final, offset, strategy);
+    if (cap === 'round') {
+      final = repairRoundCaps(final, path, Math.abs(offset)) as paper.Path;
+    }
+    let cleaned = cleanupStrokeOutline(final, offset, strategy);
+    if (countStrokeCoverageErrors(path, cleaned, Math.abs(offset)) > 0) {
+      // Curved tails can leave an offset rail short of the requested width, and
+      // a closed spine whose narrow features self-overlap loses its center when
+      // the inner contour is subtracted; fall back to the morphological capsule
+      // outline, which always covers the spine and both rails.
+      const capsule = buildCapsuleStroke(path, Math.abs(offset), cap);
+      if (countStrokeCoverageErrors(path, capsule, Math.abs(offset)) === 0) {
+        cleaned.remove();
+        cleaned = capsule;
+      } else {
+        capsule.remove();
+      }
+    }
+    return cleaned;
   }
 }
 
@@ -583,6 +693,74 @@ function isExpectedJoinOrCapShortcut(location: paper.CurveLocation, options: Off
   return false;
 }
 
+/**
+ * Sample the centerline ("spine") of a stroke source and the points one stroke
+ * width to either side. A healthy stroke outline must cover the whole spine and
+ * both offset rails; the inner rail of a tight bend may legitimately approach
+ * the spine, so boundary-distance heuristics cannot judge stroke quality.
+ */
+function sampleStrokeCoveragePoints(path: PathType, halfWidth: number) {
+  const samples = new Array<{ point: paper.Point }>();
+  const perChild = 24;
+  getChildPaths(path).forEach((child) => {
+    if (!child.length || child.segments.length === 0) {
+      return;
+    }
+    const count = Math.min(perChild, Math.max(6, Math.ceil(child.length / 12)));
+    for (let i = 0; i < count; i += 1) {
+      const ratio = child.closed ? i / count : i / Math.max(count - 1, 1);
+      const offset = child.length * ratio;
+      const point = child.getPointAt(offset);
+      if (!point) {
+        continue;
+      }
+      samples.push({ point });
+      // A butt cap ends at the spine endpoint, so width rails only exist away
+      // from open endpoints; sampling them there would report a false collapse.
+      const atOpenEndpoint = !child.closed && (i === 0 || i === count - 1);
+      if (atOpenEndpoint) {
+        continue;
+      }
+      let tangent: paper.Point | null = null;
+      try {
+        tangent = child.getTangentAt(offset);
+      } catch (error) {
+        tangent = null;
+      }
+      if (tangent && tangent.length > 0) {
+        const normal = tangent.normalize(halfWidth).rotate(90, new paper.Point(0, 0));
+        samples.push({ point: point.add(normal) });
+        samples.push({ point: point.subtract(normal) });
+      }
+    }
+  });
+  return samples;
+}
+
+/**
+ * A stroke outline is collapsed only when it fails to cover the stroke spine or
+ * its two offset rails. Short boundary-to-spine distances on the inner side of
+ * tight bends (or at caps/joins) are expected geometry, not collapse.
+ */
+function countStrokeCoverageErrors(source: PathType, result: PathType, halfWidth: number) {
+  if (getSegments(result).length === 0) {
+    return 0;
+  }
+  const tolerance = Math.max(halfWidth * 0.12, 0.5);
+  let errors = 0;
+  sampleStrokeCoveragePoints(source, halfWidth).forEach(({ point }) => {
+    if (containsPoint(result, point)) {
+      return;
+    }
+    // Allow numerical grazing at the outline boundary rather than flagging it.
+    const gap = distanceToPath(result, point);
+    if (!Number.isFinite(gap) || gap > tolerance) {
+      errors += 1;
+    }
+  });
+  return errors;
+}
+
 function addWarning(warnings: string[], warning: string) {
   if (warnings.indexOf(warning) === -1) {
     warnings.push(warning);
@@ -657,22 +835,34 @@ export function analyzeOffsetQuality(source: PathType, result: PathType, offset:
   }
 
   if (absOffset > 0.001) {
-    const distanceTolerance = Math.max(absOffset * 0.7, 0.75);
-    samplePoints(result).forEach((point) => {
-      let nearest: paper.CurveLocation | null = null;
-      try {
-        nearest = source.getNearestLocation(point);
-      } catch (error) {
-        nearest = null;
+    if (options.stroke) {
+      // Stroke outlines are rings around a centerline: their inner boundary is
+      // legitimately close to the spine at tight bends, caps, and joins, so a
+      // boundary-distance check produces false positives. Verify instead that
+      // the outline covers the spine and both width rails.
+      distanceErrors = countStrokeCoverageErrors(source, result, absOffset);
+      if (distanceErrors > 0) {
+        score += distanceErrors * 200;
+        addWarning(warnings, 'offset-distance-collapse');
       }
-      if (nearest && finiteNumber(nearest.distance) && nearest.distance < distanceTolerance
-        && !isExpectedJoinOrCapShortcut(nearest, options)) {
-        distanceErrors += 1;
+    } else {
+      const distanceTolerance = Math.max(absOffset * 0.7, 0.75);
+      samplePoints(result).forEach((point) => {
+        let nearest: paper.CurveLocation | null = null;
+        try {
+          nearest = source.getNearestLocation(point);
+        } catch (error) {
+          nearest = null;
+        }
+        if (nearest && finiteNumber(nearest.distance) && nearest.distance < distanceTolerance
+          && !isExpectedJoinOrCapShortcut(nearest, options)) {
+          distanceErrors += 1;
+        }
+      });
+      if (distanceErrors > 0) {
+        score += distanceErrors * 200;
+        addWarning(warnings, 'offset-distance-collapse');
       }
-    });
-    if (distanceErrors > 0) {
-      score += distanceErrors * 200;
-      addWarning(warnings, 'offset-distance-collapse');
     }
   }
 
@@ -1124,6 +1314,207 @@ function isNearInwardCollapse(source: PathType, result: PathType, offset: number
   return sourceArea > 0 && Math.abs(result.area || 0) <= sourceArea * 0.4;
 }
 
+/**
+ * Ground truth for inward offsets (erosion): a point belongs to the eroded
+ * region only when it is inside the source and at least |offset| away from the
+ * source boundary. Cheap structural probes (source child interior points and a
+ * global clearance search) plus a bounded grid catch every failure mode:
+ * filled holes, swallowed islands, wrong empty results, and resurrected blobs.
+ */
+function getErosionGridPoints(source: PathType, spacing: number) {
+  const bounds = source.bounds;
+  const points = new Array<paper.Point>();
+  let columns = Math.max(2, Math.ceil(bounds.width / spacing) + 1);
+  let rows = Math.max(2, Math.ceil(bounds.height / spacing) + 1);
+  // Bound the probe count so validation cost never scales with tiny spacing.
+  const maxProbes = 2600;
+  while (columns * rows > maxProbes && spacing < 64) {
+    columns = Math.max(2, Math.floor(columns * 0.85));
+    rows = Math.max(2, Math.floor(rows * 0.85));
+  }
+  for (let row = 0; row < rows; row += 1) {
+    for (let column = 0; column < columns; column += 1) {
+      points.push(new paper.Point(
+        bounds.left + bounds.width * (column + 0.5) / Math.max(columns - 1, 1),
+        bounds.top + bounds.height * (row + 0.5) / Math.max(rows - 1, 1)
+      ));
+    }
+  }
+  return points;
+}
+
+/**
+ * Cheap structural screen, no grid sampling: source region interiors with the
+ * required clearance must stay covered, source hole interiors must stay empty,
+ * and the global clearance search decides whether an empty/non-empty result is
+ * even possible. Catches filled holes, swallowed islands, and resurrected
+ * contours at O(child count); a clean screen still leaves thin corner slivers
+ * unverified, so callers pair it with a distance-collapse check for the grid.
+ */
+function screenErosionStructure(source: PathType, result: PathType, distance: number) {
+  const hasResult = getSegments(result).length > 0 && Math.abs(result.area || 0) > 0;
+  const clearanceTolerance = Math.max(distance * 0.03, 1e-6);
+  const containmentTolerance = Math.max(distance * 0.08, 0.5);
+  let falseFill = 0;
+  let missing = 0;
+  getChildPaths(source).forEach((child) => {
+    const point = child.interiorPoint;
+    if (!point) {
+      return;
+    }
+    if (!containsPoint(source, point)) {
+      if (hasResult && containsPoint(result, point)) {
+        falseFill += 1;
+      }
+      return;
+    }
+    const clearance = distanceToPath(source, point);
+    if (clearance >= distance - clearanceTolerance) {
+      if (hasResult && !containsPoint(result, point)
+        && distanceToPath(result, point) > containmentTolerance) {
+        missing += 1;
+      }
+    } else if (hasResult && containsPoint(result, point)) {
+      falseFill += 1;
+    }
+  });
+  const clearancePoint = findInteriorPointWithClearance(source, distance * (1 + 1e-6));
+  const missingClearancePoint = !hasResult && clearancePoint !== null;
+  if (hasResult && clearancePoint === null) {
+    falseFill += 1;
+  }
+  return { falseFill, missing, missingClearancePoint, hasResult };
+}
+
+/**
+ * Grid probe for thin slivers the structural screen cannot see: a corner
+ * region can keep clearance while no child interior point lands inside it.
+ * Returns falseFill counts plus the share of true erosion cells the result
+ * fails to cover.
+ */
+function gridErosionStats(source: PathType, result: PathType, distance: number, hasResult: boolean) {
+  const scale = Math.max(source.bounds.width, source.bounds.height, 1);
+  const spacing = Math.max(2, Math.min(6, scale / 45));
+  const clearanceTolerance = Math.max(distance * 0.03, 1e-6);
+  const containmentTolerance = Math.max(distance * 0.08, 0.5);
+  let falseFill = 0;
+  let missing = 0;
+  let erodedSamples = 0;
+  const gridPoints = getErosionGridPoints(source, spacing);
+  gridPoints.forEach((point) => {
+    if (!containsPoint(source, point)) {
+      if (hasResult && containsPoint(result, point)) {
+        falseFill += 1;
+      }
+      return;
+    }
+    const clearance = distanceToPath(source, point);
+    const belongsToErosion = clearance >= distance - clearanceTolerance;
+    if (belongsToErosion) {
+      erodedSamples += 1;
+      if (hasResult && !containsPoint(result, point)
+        && distanceToPath(result, point) > containmentTolerance) {
+        missing += 1;
+      }
+    } else if (hasResult && containsPoint(result, point)) {
+      falseFill += 1;
+    }
+  });
+  return { falseFill, missing, erodedSamples };
+}
+
+/**
+ * Distance-based sliver screen: when every sampled boundary point of the
+ * candidate already sits at (or beyond) the requested inward distance, no
+ * corner region can have been over-eroded and the grid is unnecessary.
+ */
+function hasInwardDistanceShortfall(source: PathType, result: PathType, distance: number) {
+  const samples = samplePoints(result, 12);
+  const tolerance = Math.max(distance * 0.12, 0.5);
+  return samples.some((point) => distanceToPath(source, point) < distance - tolerance);
+}
+
+function validateErodedResult(source: PathType, result: PathType, offset: number) {
+  const distance = Math.abs(offset);
+  // A self-intersecting erosion candidate cannot represent a valid erosion
+  // region; run the full grid probe to confirm and trigger recovery.
+  if (countSelfIntersections(result) > 0) {
+    const grid = gridErosionStats(
+      source,
+      result,
+      distance,
+      getSegments(result).length > 0 && Math.abs(result.area || 0) > 0
+    );
+    return {
+      falseFill: Math.max(grid.falseFill, 1),
+      missing: grid.missing,
+      erodedSamples: grid.erodedSamples,
+      missingClearancePoint: false,
+    };
+  }
+  const structural = screenErosionStructure(source, result, distance);
+  if (structural.falseFill > 0 || structural.missingClearancePoint || structural.missing > 0) {
+    // Structural failure is conclusive; skip the grid entirely.
+    return {
+      falseFill: structural.falseFill,
+      missing: structural.missing,
+      erodedSamples: 0,
+      missingClearancePoint: structural.missingClearancePoint,
+    };
+  }
+  // Clean structural screen: only thin corner slivers could still be wrong,
+  // and only when the candidate boundary falls short of the requested depth.
+  if (!hasInwardDistanceShortfall(source, result, distance)) {
+    return { falseFill: 0, missing: 0, erodedSamples: 0, missingClearancePoint: false };
+  }
+  const grid = gridErosionStats(source, result, distance, structural.hasResult);
+  return {
+    falseFill: grid.falseFill,
+    missing: grid.missing,
+    erodedSamples: grid.erodedSamples,
+    missingClearancePoint: false,
+  };
+}
+
+function hasErosionFailure(source: PathType, result: PathType, offset: number) {
+  const { falseFill, missing, erodedSamples, missingClearancePoint } = validateErodedResult(source, result, offset);
+  if (falseFill > 0) {
+    return true;
+  }
+  if (missingClearancePoint) {
+    return true;
+  }
+  // Grid-confirmed missing region: only credible when the eroded region is
+  // actually large enough to be sampled.
+  if (missing > 0 && erodedSamples >= 4) {
+    const missingRatio = missing / erodedSamples;
+    if (missingRatio > 0.1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Morphological erosion via boundary buffer: subtract the |offset|-neighborhood
+ * of the source boundary from the source. This is the ground-truth erosion and
+ * is used only when the contour-based inward result fails the erosion contract
+ * (filled holes, swallowed islands, resurrected contours after full erosion).
+ */
+function recoverErosionFromBoundary(source: PathType, offset: number) {
+  const distance = Math.abs(offset);
+  const buffer = makeBoundaryBuffer(source, distance);
+  if (!buffer) {
+    return makeEmptyOffsetResult(source);
+  }
+  const recovered = normalize(source.subtract(buffer, { insert: false }) as PathType);
+  buffer.remove();
+  if (getSegments(recovered).length === 0) {
+    return makeEmptyOffsetResult(source);
+  }
+  return recovered;
+}
+
 function shouldPreferRoundInwardCandidate(
   source: PathType,
   primary: PathType,
@@ -1252,9 +1643,35 @@ function offsetPathWithStrategy(path: PathType, offset: number, join: StrokeJoin
     result.remove();
     result = recoverInwardOffsetFromComplement(nonSIPath, offset, join, limit, strategy);
   }
+  if (offset < 0 && path.closed) {
+    result = enforceErosionContract(nonSIPath, result, offset);
+  }
   result.copyAttributes(nonSIPath, false);
   result.remove();
   return result;
+}
+
+/**
+ * Final guarantee for inward offsets of closed geometry: the result must equal
+ * the morphological erosion of the source. Contour construction can leave
+ * filled holes, swallow islands, or re-emit tiny blobs once a region has fully
+ * eroded; replace any such result with boundary-buffer erosion, and return an
+ * empty path when no point keeps the requested clearance.
+ */
+function enforceErosionContract(source: PathType, result: PathType, offset: number): PathType {
+  if (!hasErosionFailure(source, result, offset)) {
+    return result;
+  }
+  const recovered = recoverErosionFromBoundary(source, offset);
+  // The boundary-buffer erosion is morphological ground truth by construction;
+  // only re-check when it unexpectedly kept geometry with no clearance left.
+  if (getSegments(recovered).length > 0
+      && findInteriorPointWithClearance(source, Math.abs(offset) * (1 + 1e-6)) === null) {
+    recovered.remove();
+    return makeEmptyOffsetResult(source);
+  }
+  result.remove();
+  return recovered;
 }
 
 export function offsetPath(path: PathType, offset: number, join: StrokeJoinType, limit: number, algorithm: OffsetAlgorithm = 'auto'): PathType {

@@ -145,9 +145,10 @@ cases.forEach((testCase) => {
 
 const deepSubdivision = summaries.find((summary) => summary.id === 'deep-subdivision-in');
 if (deepSubdivision) {
-  assert.ok(
+  assert.strictEqual(
     deepSubdivision.results.robust.warnings.includes('self-intersection'),
-    'deep subdivision should remain a strict robust boundary case'
+    false,
+    'erosion contract should clean up the strict robust boundary case'
   );
   assert.strictEqual(
     deepSubdivision.results.adaptive.warnings.includes('self-intersection'),
