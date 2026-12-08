@@ -1,0 +1,145 @@
+{
+ "_doc": "N3DV benchmark recipe, paper v0.3. Usage: benchmarks/n3dv/run_scene.sh v0.3 <scene> (or tools/faltwerk_recipe.py --source images --cfg tools/recipes/n3dv_paper_v0.3.json ...). Constants exactly as recorded by the six benchmark runs.",
+ "_paper": {
+  "version": "paper v0.3",
+  "recipe": "standard recipe of 2026-11-06: frame-0 init with sparse depth + learned per-camera exposure, section training (5 knots per 32-frame section, error-driven densification), near-prune 1.0 x LLFF near, clean standard encode (8-bit attribute grid, attr_levels 255)",
+  "trainer": "reference trainer (no speed switches)",
+  "expected": {
+   "coffee_martini": {
+    "psnr": 27.35,
+    "ssim": 0.9048,
+    "lpips_vgg": 0.2169,
+    "lpips_alex": 0.1174,
+    "mbit_s": 62.84,
+    "mb_per_frame": 0.2618,
+    "gpu": "RTX 3090 (24 GB)",
+    "train_h": 4.55,
+    "gpu_shared_by": 1
+   },
+   "cook_spinach": {
+    "psnr": 32.5,
+    "ssim": 0.9491,
+    "lpips_vgg": 0.201,
+    "lpips_alex": 0.0844,
+    "mbit_s": 39.27,
+    "mb_per_frame": 0.1636,
+    "gpu": "RTX 3090 (24 GB)",
+    "train_h": 5.55,
+    "gpu_shared_by": 1
+   },
+   "cut_roasted_beef": {
+    "psnr": 32.3,
+    "ssim": 0.9499,
+    "lpips_vgg": 0.2019,
+    "lpips_alex": 0.0863,
+    "mbit_s": 37.95,
+    "mb_per_frame": 0.1581,
+    "gpu": "RTX 3090 (24 GB)",
+    "train_h": 5.43,
+    "gpu_shared_by": 1
+   },
+   "flame_salmon": {
+    "psnr": 28.06,
+    "ssim": 0.9104,
+    "lpips_vgg": 0.2056,
+    "lpips_alex": 0.1073,
+    "mbit_s": 58.46,
+    "mb_per_frame": 0.2436,
+    "gpu": "RTX 3090 (24 GB)",
+    "train_h": 4.41,
+    "gpu_shared_by": 1
+   },
+   "flame_steak": {
+    "psnr": 33.0,
+    "ssim": 0.9558,
+    "lpips_vgg": 0.187,
+    "lpips_alex": 0.0738,
+    "mbit_s": 35.41,
+    "mb_per_frame": 0.1476,
+    "gpu": "RTX 3090 (24 GB)",
+    "train_h": 3.83,
+    "gpu_shared_by": 1
+   },
+   "sear_steak": {
+    "psnr": 32.98,
+    "ssim": 0.9585,
+    "lpips_vgg": 0.1874,
+    "lpips_alex": 0.0713,
+    "mbit_s": 32.16,
+    "mb_per_frame": 0.134,
+    "gpu": "RTX 3090 (24 GB)",
+    "train_h": 5.18,
+    "gpu_shared_by": 1
+   }
+  },
+  "mean": {
+   "psnr": 31.03,
+   "ssim": 0.9381,
+   "lpips_vgg": 0.1999,
+   "lpips_alex": 0.0901,
+   "mbit_s": 44.35
+  },
+  "protocol": "Neural 3D Video, 6 scenes x 300 frames, 1352x1014; cam00 held out as the test camera, every other camera trained; metrics on the DECODED stream (Python reference decoder), mean over the 300 test frames of cam00, near plane 0.9 x min camera near as in training; PSNR on the full frame, SSIM, LPIPS (lpips package v0.1, VGG and AlexNet); Mbit/s = ALL bytes of the stream (headers, key and start sections) at 30 fps; 1 MB = 10^6 bytes.",
+  "seed": 0,
+  "hardware": "one training per GPU unless gpu_shared_by > 1 (then the wall time is inflated by the parallel run); train_h = wall clock from start to \"train ok\" (sparse depth + frame-0 init + 10 sections of training)"
+ },
+ "encode": {
+  "common": {
+   "giant_rel": 0.5,
+   "runaway_rel": 3.0,
+   "qstep_mode": "px",
+   "qstep_px": 0.5,
+   "qstep_rel": 0.85,
+   "sn_deg": "auto",
+   "ktol": 1,
+   "key_interval": 4,
+   "deep_floor": true,
+   "pred": "",
+   "knn_k": 0,
+   "morton": false,
+   "fps": 30.0
+  },
+  "images": {},
+  "mesh": {
+   "pred": "all=2",
+   "knn_k": 4,
+   "morton": true
+  }
+ },
+ "budget": {
+  "contrib_fstep": 1,
+  "finetune_after_prune": true
+ },
+ "images": {
+  "init": "--depth sparse --depth-w 0.05 --expo --near-prune 1.0 --scale-reg 0.01 --opa-reg 0.01",
+  "train_env": "P15_EXPO_LEARN=1e-3 P15_NEARPRUNE=1.0 E7_K=5 E7_SOFT_KNOT0=1 E7_CURV=3e-5 E7_CURV_ATTRS=means,quats,scales,sh0 E7_GROW=0.0004 E7_L=32 E7_REFRESH=8 E7_ITS=15000 E7_SEED=0 E7_STATIC_LR=0.3",
+  "matte": {
+   "P8_RANDBG": "1",
+   "P8_RANDBG_P": "0.5",
+   "P8_ALPHA": "0.3",
+   "P43_MATTE": "1"
+  },
+  "teacher": {
+   "P43_SWAP_TAU_REL": 2.06,
+   "TOLP_REL": 1.43,
+   "P43_ITT": "1200",
+   "P43_ITT2": "400",
+   "P43_LR": "3",
+   "P43_REFRESH": "0",
+   "E3_SH": "0",
+   "S2_L": 16,
+   "S2_K": 9,
+   "P43_FT_LPIPS": "0.1",
+   "P43_FT_ITS": "3000"
+  }
+ },
+ "mesh": {
+  "spacing_px": 2.1,
+  "max_per_mesh": 25000,
+  "sigma": 0.7,
+  "backdrop_dist_rel": 10.0,
+  "fix": "--sampling poisson --curv-cap 0.4 --curv-dens 4 --edge-cap 1.5 --crease-deg 50 --grow-ratio 4 --thin-open 3 --thin-aniso --thin-inset 1.0 --ontop",
+  "K": 33,
+  "L": 33
+ }
+}

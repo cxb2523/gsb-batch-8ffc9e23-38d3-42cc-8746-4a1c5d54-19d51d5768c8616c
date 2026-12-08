@@ -1,0 +1,75 @@
+{
+ "_doc": "N3DV benchmark recipe, v0.5 (standard trainer fused1; identical to tools/recipe_standard.json). Usage: benchmarks/n3dv/run_scene.sh v0.5 <scene> (or tools/faltwerk_recipe.py --source images --cfg tools/recipes/n3dv_paper_v0.5.json ...). Constants exactly as recorded by the six benchmark runs.",
+ "_paper": {
+  "version": "v0.5 (standard trainer fused1; identical to tools/recipe_standard.json)",
+  "recipe": "same constants as n3dv_paper_v0.5_fast1.json, trained with the fused1 trainer",
+  "trainer": "fused1: fast1 + E7_FUSED_SSIM=1 (0.8 L1 + 0.2 D-SSIM as one Triton forward + one backward kernel, value and gradient checked against the reference loss) + E7_FUSED_STEP=1 (curve evaluation of all tracked attributes as one autograd function, MCMC step as one torch.compile'd function)",
+  "expected": null,
+  "expected_note": "no own 6-scene x 300-frame run with fused1: the published v0.5 numbers were trained with fast1 (n3dv_paper_v0.5_fast1.json). Paired check fused1 vs the reference trainer (same seed, same GPU, validation camera cam06 held out of training, decoded): sear_steak +0.11 dB (RTX 3090, 2 seeds) / +0.07 dB (RTX 3500 Ada Laptop GPU), flame_steak -0.01 dB (RTX 3090, 2 seeds) / -0.12 dB (RTX 3500 Ada, 1 seed), flame_steak cam00 -0.11 dB (RTX 3090, 2 seeds; seed spread there 0.22 dB), rate +0.7 % / -1.4 %. Expect the fast1 table within about +-0.1-0.2 dB per scene; training is 1.86-2.10x faster than the reference trainer on an RTX 3090.",
+  "mean": null,
+  "protocol": "Neural 3D Video, 6 scenes x 300 frames, 1352x1014; cam00 held out as the test camera, every other camera trained; metrics on the DECODED stream (Python reference decoder), mean over the 300 test frames of cam00, near plane 0.9 x min camera near as in training; PSNR on the full frame, SSIM, LPIPS (lpips package v0.1, VGG and AlexNet); Mbit/s = ALL bytes of the stream (headers, key and start sections) at 30 fps; 1 MB = 10^6 bytes.",
+  "seed": 0,
+  "hardware": "one training per GPU unless gpu_shared_by > 1 (then the wall time is inflated by the parallel run); train_h = wall clock from start to \"train ok\" (sparse depth + frame-0 init + 10 sections of training)"
+ },
+ "encode": {
+  "common": {
+   "giant_rel": 0.5,
+   "runaway_rel": 3.0,
+   "qstep_mode": "px",
+   "qstep_px": 0.5,
+   "qstep_rel": 0.85,
+   "sn_deg": "auto",
+   "ktol": 1,
+   "key_interval": 4,
+   "deep_floor": true,
+   "pred": "",
+   "knn_k": 0,
+   "morton": false,
+   "fps": 30.0
+  },
+  "images": {
+   "attr_levels": 1020
+  },
+  "mesh": {
+   "pred": "all=2",
+   "knn_k": 4,
+   "morton": true
+  }
+ },
+ "budget": {
+  "contrib_fstep": 1,
+  "finetune_after_prune": true
+ },
+ "images": {
+  "init": "--depth sparse --depth-w 0.05 --expo --near-prune 0.8 --scale-reg 0.01 --opa-reg 0.01",
+  "train_env": "P15_EXPO_LEARN=1e-3 P15_NEARPRUNE=0.8 E7_K=5 E7_SOFT_KNOT0=1 E7_CURV=3e-5 E7_CURV_ATTRS=means,quats,scales,sh0 E7_GROW=0.0004 E7_L=32 E7_REFRESH=8 E7_ITS=15000 E7_SEED=0 E7_STATIC_LR=0.3 E7_MCMC=1 E7_MCMC_CAP_S0=0.85 E7_MCMC_NOISE_CLAMP=0.1 E7_MCMC_NOISE_RIGID=1 E7_BOUND=1e-3 E7_MCMC_AUTO_STD=0.25 E7_FAST_SSIM=1 E7_PREFETCH=1 E7_PRE_CUT=1 E7_FUSED_SSIM=1 E7_FUSED_STEP=1 E7_P61_ANISO=10 E7_P61_SMIN=0.2 E7_P61_ERANK=0.01 E7_P61_SHAPE_MCMC_ONLY=1",
+  "matte": {
+   "P8_RANDBG": "1",
+   "P8_RANDBG_P": "0.5",
+   "P8_ALPHA": "0.3",
+   "P43_MATTE": "1"
+  },
+  "teacher": {
+   "P43_SWAP_TAU_REL": 2.06,
+   "TOLP_REL": 1.43,
+   "P43_ITT": "1200",
+   "P43_ITT2": "400",
+   "P43_LR": "3",
+   "P43_REFRESH": "0",
+   "E3_SH": "0",
+   "S2_L": 16,
+   "S2_K": 9,
+   "P43_FT_LPIPS": "0.1",
+   "P43_FT_ITS": "3000"
+  }
+ },
+ "mesh": {
+  "spacing_px": 2.1,
+  "max_per_mesh": 25000,
+  "sigma": 0.7,
+  "backdrop_dist_rel": 10.0,
+  "fix": "--sampling poisson --curv-cap 0.4 --curv-dens 4 --edge-cap 1.5 --crease-deg 50 --grow-ratio 4 --thin-open 3 --thin-aniso --thin-inset 1.0 --ontop",
+  "K": 33,
+  "L": 33
+ }
+}

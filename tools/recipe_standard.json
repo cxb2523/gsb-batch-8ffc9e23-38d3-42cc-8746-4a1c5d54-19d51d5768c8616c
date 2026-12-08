@@ -1,0 +1,70 @@
+{
+ "_doc": "standard recipe: ONE constant set per source, no scene values. Rules: train/recipe/recipe_rules.py, docs/recipe.md. Change a constant only after the counter-check on every scene of its source (tolerance -0.1 dB / +5 % rate). Benchmark history and the exact constants of every paper version: tools/recipes/n3dv_paper_*.json, docs/benchmarks/n3dv.md.",
+ "encode": {
+  "common": {
+   "giant_rel": 0.5,
+   "runaway_rel": 3.0,
+   "qstep_mode": "px",
+   "qstep_px": 0.5,
+   "qstep_rel": 0.85,
+   "sn_deg": "auto",
+   "ktol": 1,
+   "key_interval": 4,
+   "deep_floor": true,
+   "pred": "",
+   "knn_k": 0,
+   "morton": false,
+   "fps": 30.0
+  },
+  "images": {
+   "attr_levels": 1020
+  },
+  "mesh": {
+   "pred": "all=2",
+   "knn_k": 4,
+   "morton": true
+  }
+ },
+ "budget": {
+  "_doc": "only when a delivery rate target is given: contrib ranking scored on EVERY frame, then the kept splats are fine-tuned again (prune -> fine-tune), then the same clean encode",
+  "contrib_fstep": 1,
+  "finetune_after_prune": true
+ },
+ "images": {
+  "_doc": "near plane 0.9 x min camera near (LLFF) else 0.1 x min camera distance; random background + alpha loss whenever the GT has a matte; init regularisers the same for every scene",
+  "init": "--depth sparse --depth-w 0.05 --expo --near-prune 0.8 --scale-reg 0.01 --opa-reg 0.01",
+  "train_env": "P15_EXPO_LEARN=1e-3 P15_NEARPRUNE=0.8 E7_K=5 E7_SOFT_KNOT0=1 E7_CURV=3e-5 E7_CURV_ATTRS=means,quats,scales,sh0 E7_GROW=0.0004 E7_L=32 E7_REFRESH=8 E7_ITS=15000 E7_SEED=0 E7_STATIC_LR=0.3 E7_MCMC=1 E7_MCMC_CAP_S0=0.85 E7_MCMC_NOISE_CLAMP=0.1 E7_MCMC_NOISE_RIGID=1 E7_BOUND=1e-3 E7_MCMC_AUTO_STD=0.25 E7_FAST_SSIM=1 E7_PREFETCH=1 E7_PRE_CUT=1 E7_FUSED_SSIM=1 E7_FUSED_STEP=1 E7_P61_ANISO=10 E7_P61_SMIN=0.2 E7_P61_ERANK=0.01 E7_P61_SHAPE_MCMC_ONLY=1",
+  "_train_env_speed_doc": "trainer speed switches (fused1, quality-neutral within the seed spread): E7_FAST_SSIM=1 cached separable SSIM window, E7_PREFETCH=1 GT prefetch, E7_PRE_CUT=1 pre-pass cut (= fast1), E7_FUSED_SSIM=1 0.8 L1 + 0.2 D-SSIM as one Triton forward + one backward kernel (value and gradient checked against the reference loss; falls back to it if the kernel fails), E7_FUSED_STEP=1 curve evaluation as one autograd function and the MCMC step as one torch.compile'd function. 1.86-2.10x faster training than the reference trainer on an RTX 3090. The published v0.5 N3DV numbers were trained with fast1, see tools/recipes/n3dv_paper_v0.5_fast1.json.",
+  "_train_env_doc": "images.train_env = v0.5 (docs/benchmarks/n3dv.md): section training with 5 knots per 32-frame section; rate-bound 3DGS-MCMC per section (E7_MCMC, budget E7_MCMC_CAP_S0 x the rows of a standard section-0 pre-pass, SGLD step clamped to 0.1 sigma and drawn once per splat, knot-0 boundary continuity E7_BOUND); motion switch E7_MCMC_AUTO_STD=0.25 (more than 25 % moving train pixels in section 0 -> standard densification instead of MCMC); near-prune 0.8 x LLFF near in the init and the sections (P15_NEARPRUNE); shape penalty only in the MCMC branch (E7_P61_ANISO max/min sigma cap, E7_P61_SMIN sigma floor in pixels, E7_P61_ERANK effective-rank term, E7_P61_SHAPE_MCMC_ONLY).",
+  "matte": {
+   "P8_RANDBG": "1",
+   "P8_RANDBG_P": "0.5",
+   "P8_ALPHA": "0.3",
+   "P43_MATTE": "1"
+  },
+  "teacher": {
+   "P43_SWAP_TAU_REL": 2.06,
+   "TOLP_REL": 1.43,
+   "P43_ITT": "1200",
+   "P43_ITT2": "400",
+   "P43_LR": "3",
+   "P43_REFRESH": "0",
+   "E3_SH": "0",
+   "S2_L": 16,
+   "S2_K": 9,
+   "P43_FT_LPIPS": "0.1",
+   "P43_FT_ITS": "3000"
+  }
+ },
+ "mesh": {
+  "_doc": "sample spacing h = spacing_px x pixel footprint at the median camera distance of the figures; per mesh the spacing never drops below 1 px at its closest camera distance (replaces max-per-model / --cap-owner); far + static meshes go to their own stream (backdrop); the P42 v2 splat fix is always on",
+  "spacing_px": 2.1,
+  "max_per_mesh": 25000,
+  "sigma": 0.7,
+  "backdrop_dist_rel": 10.0,
+  "fix": "--sampling poisson --curv-cap 0.4 --curv-dens 4 --edge-cap 1.5 --crease-deg 50 --grow-ratio 4 --thin-open 3 --thin-aniso --thin-inset 1.0 --ontop",
+  "_fix_doc": "--thin-open 3 = thin open meshes (decals, w = 2A/P_open < 3h) sampled at w/3 (floor 0.5 px at their closest camera) and at their largest size, --thin-aniso their splats follow the deformation gradient, --thin-inset 1.0 no samples closer than 1 sigma to their open edge (the Gaussian rim lies ~0.72 sigma outside); --ontop = <geom>/flags.json (ba3_export.py flags) depthTest-off meshes moved in front of their occluders along the film camera rays (dropped when the scene has no flags.json)",
+  "K": 33,
+  "L": 33
+ }
+}
