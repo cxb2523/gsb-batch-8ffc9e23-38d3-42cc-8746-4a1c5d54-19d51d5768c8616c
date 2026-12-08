@@ -1,47 +1,67 @@
+/**
+ * rigWorker.ts — Web Worker entry for the auto-rig pipeline.
+ *
+ * The worker is a thin transport adapter: all deterministic rig math lives in
+ * `../core/rigPipeline` and is shared identically by the SAB and
+ * TRANSFERABLE paths. Message handling is serialized through a promise chain
+ * so concurrent RIG requests can never interleave their buffer views or the
+ * ONNX session, and a failure in one message is reported as an `ERROR` reply
+ * without breaking the chain for subsequent requests.
+ */
 import * as ort from 'onnxruntime-web';
-import { SkeletonRig, JointType, Joint } from '../types';
+import { SkeletonRig } from '../types';
+import {
+  constructSkeleton,
+  buildProceduralSkeleton,
+  computeSkinWeights,
+  validateRigPayload
+} from '../core/rigPipeline';
 
 let session: ort.InferenceSession | null = null;
 
-function constructSkeleton(keypoints: Float32Array, confidences: Float32Array): SkeletonRig {
-  const joints = {} as Record<JointType, Joint>;
-  const types = Object.values(JointType);
-  
-  for (let i = 0; i < types.length; i++) {
-    joints[types[i]] = {
-      type: types[i],
-      position: {
-        x: keypoints[i * 3 + 0],
-        y: keypoints[i * 3 + 1],
-        z: keypoints[i * 3 + 2]
-      },
-      confidence: confidences[i]
-    };
+function post(message: Record<string, unknown>, transfer?: Transferable[]): void {
+  (self as any).postMessage(message, transfer ?? []);
+}
+
+/**
+ * Optional ONNX joint detection. When no model/session is available (the
+ * common local/CI case — the model file is not shipped), the deterministic
+ * procedural skeleton is used.
+ */
+async function detectJoints(positions: Float32Array): Promise<SkeletonRig> {
+  if (!session) {
+    return buildProceduralSkeleton(positions);
   }
 
-  const hierarchy: Record<JointType, JointType[]> = {
-    [JointType.Hips]: [JointType.Spine, JointType.LeftUpLeg, JointType.RightUpLeg],
-    [JointType.Spine]: [JointType.Chest],
-    [JointType.Chest]: [JointType.Neck, JointType.LeftShoulder, JointType.RightShoulder],
-    [JointType.Neck]: [JointType.Head],
-    [JointType.Head]: [],
-    [JointType.LeftShoulder]: [JointType.LeftArm],
-    [JointType.LeftArm]: [JointType.LeftForeArm],
-    [JointType.LeftForeArm]: [JointType.LeftHand],
-    [JointType.LeftHand]: [],
-    [JointType.RightShoulder]: [JointType.RightArm],
-    [JointType.RightArm]: [JointType.RightForeArm],
-    [JointType.RightForeArm]: [JointType.RightHand],
-    [JointType.RightHand]: [],
-    [JointType.LeftUpLeg]: [JointType.LeftLeg],
-    [JointType.LeftLeg]: [JointType.LeftFoot],
-    [JointType.LeftFoot]: [],
-    [JointType.RightUpLeg]: [JointType.RightLeg],
-    [JointType.RightLeg]: [JointType.RightFoot],
-    [JointType.RightFoot]: []
-  };
-
-  return { joints, hierarchy };
+  let tensor: ort.Tensor | null = null;
+  let results: Record<string, ort.Tensor> | null = null;
+  try {
+    tensor = meshToTensor(positions, 64);
+    const feeds: Record<string, ort.Tensor> = { input_tensor: tensor };
+    results = await session.run(feeds);
+    const keypoints = results.output_keypoints?.data as Float32Array | undefined;
+    const confidences = results.output_confidences?.data as Float32Array | undefined;
+    if (!keypoints || !confidences || keypoints.length < 60) {
+      throw new Error('ONNX joint outputs missing or malformed');
+    }
+    return constructSkeleton(keypoints, confidences);
+  } catch (err) {
+    // Any model/runtime failure degrades to the deterministic procedural rig
+    // rather than failing the binding (and keeps both transport paths equal).
+    console.warn('[rigWorker] ONNX joint detection failed, using procedural rig:', err);
+    return buildProceduralSkeleton(positions);
+  } finally {
+    // Release ORT / tensor backing resources per binding so repeated rigs do
+    // not accumulate worker-side heap or WASM allocations.
+    try {
+      (tensor as any)?.dispose?.();
+    } catch { /* noop */ }
+    if (results) {
+      for (const key of Object.keys(results)) {
+        try { (results[key] as any)?.dispose?.(); } catch { /* noop */ }
+      }
+    }
+  }
 }
 
 function meshToTensor(positions: Float32Array, resolution: number): ort.Tensor {
@@ -93,207 +113,78 @@ function meshToTensor(positions: Float32Array, resolution: number): ort.Tensor {
   return new ort.Tensor('float32', grid, [1, 1, resolution, resolution, resolution]);
 }
 
-function detectJointsProcedural(positions: Float32Array): SkeletonRig {
-  const vertexCount = positions.length / 3;
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-
-  for (let i = 0; i < vertexCount; i++) {
-    const x = positions[i * 3 + 0];
-    const y = positions[i * 3 + 1];
-    const z = positions[i * 3 + 2];
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-    if (z < minZ) minZ = z;
-    if (z > maxZ) maxZ = z;
-  }
-
-  const cx = (minX + maxX) * 0.5;
-  const cz = (minZ + maxZ) * 0.5;
-  const h = Math.max(maxY - minY, 1e-4);
-
-  const keypointMap: Record<JointType, { x: number, y: number, z: number }> = {
-    [JointType.Hips]: { x: cx, y: minY + 0.52 * h, z: cz },
-    [JointType.Spine]: { x: cx, y: minY + 0.62 * h, z: cz },
-    [JointType.Chest]: { x: cx, y: minY + 0.74 * h, z: cz },
-    [JointType.Neck]: { x: cx, y: minY + 0.84 * h, z: cz },
-    [JointType.Head]: { x: cx, y: minY + 0.94 * h, z: cz },
-    [JointType.LeftShoulder]: { x: cx - 0.12 * h, y: minY + 0.80 * h, z: cz },
-    [JointType.RightShoulder]: { x: cx + 0.12 * h, y: minY + 0.80 * h, z: cz },
-    [JointType.LeftArm]: { x: cx - 0.22 * h, y: minY + 0.72 * h, z: cz },
-    [JointType.RightArm]: { x: cx + 0.22 * h, y: minY + 0.72 * h, z: cz },
-    [JointType.LeftForeArm]: { x: cx - 0.32 * h, y: minY + 0.55 * h, z: cz },
-    [JointType.RightForeArm]: { x: cx + 0.32 * h, y: minY + 0.55 * h, z: cz },
-    [JointType.LeftHand]: { x: cx - 0.40 * h, y: minY + 0.40 * h, z: cz },
-    [JointType.RightHand]: { x: cx + 0.40 * h, y: minY + 0.40 * h, z: cz },
-    [JointType.LeftUpLeg]: { x: cx - 0.08 * h, y: minY + 0.48 * h, z: cz },
-    [JointType.RightUpLeg]: { x: cx + 0.08 * h, y: minY + 0.48 * h, z: cz },
-    [JointType.LeftLeg]: { x: cx - 0.08 * h, y: minY + 0.26 * h, z: cz },
-    [JointType.RightLeg]: { x: cx + 0.08 * h, y: minY + 0.26 * h, z: cz },
-    [JointType.LeftFoot]: { x: cx - 0.09 * h, y: minY + 0.04 * h, z: cz + 0.05 * h },
-    [JointType.RightFoot]: { x: cx + 0.09 * h, y: minY + 0.04 * h, z: cz + 0.05 * h },
-  };
-
-  const types = Object.values(JointType);
-  const keypoints = new Float32Array(types.length * 3);
-  const confidences = new Float32Array(types.length);
-
-  for (let i = 0; i < types.length; i++) {
-    const pt = keypointMap[types[i]] || { x: cx, y: minY + 0.5 * h, z: cz };
-    keypoints[i * 3 + 0] = pt.x;
-    keypoints[i * 3 + 1] = pt.y;
-    keypoints[i * 3 + 2] = pt.z;
-    confidences[i] = 1.0;
-  }
-
-  return constructSkeleton(keypoints, confidences);
-}
-
-async function detectJoints(positions: Float32Array): Promise<SkeletonRig> {
-  if (!session) {
-    return detectJointsProcedural(positions);
-  }
+async function handleInit(payload: any, msgId: number): Promise<void> {
+  const modelPath: string | undefined = payload?.modelPath;
   try {
-    const tensor = meshToTensor(positions, 64);
-    const feeds: Record<string, ort.Tensor> = { input_tensor: tensor };
-    const results = await session.run(feeds);
-    const keypoints = results.output_keypoints.data as Float32Array;
-    const confidences = results.output_confidences.data as Float32Array;
-    return constructSkeleton(keypoints, confidences);
+    ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/';
+    session = await ort.InferenceSession.create(modelPath || '/models/joint_estimator_v1.onnx', {
+      executionProviders: ['webgpu', 'webgl', 'wasm']
+    });
   } catch (err) {
-    return detectJointsProcedural(positions);
+    // Model unavailable (not shipped / offline): fall back gracefully to the
+    // deterministic procedural joint estimator.
+    console.warn('[rigWorker] ONNX session unavailable, using procedural rig:', err);
+    session = null;
+  }
+  post({ type: 'INIT_DONE', msgId });
+}
+
+async function handleRig(payload: any, msgId: number): Promise<void> {
+  // Validates buffer types and exact layouts; throws a coded error otherwise.
+  const layout = validateRigPayload(payload);
+
+  const positions = new Float32Array(layout.posBuffer);
+  const skinIndices = new Uint16Array(layout.indicesBuffer);
+  const skinWeights = new Float32Array(layout.weightsBuffer);
+
+  // One shared core implementation for BOTH transport modes.
+  const rig = await detectJoints(positions);
+  computeSkinWeights(positions, rig, layout.falloff, skinIndices, skinWeights);
+
+  if (layout.mode === 'TRANSFERABLE') {
+    // Ownership of the output ArrayBuffers transfers back to the main thread.
+    post(
+      { type: 'RIG_DONE', payload: { rig, indicesBuffer: layout.indicesBuffer, weightsBuffer: layout.weightsBuffer }, msgId },
+      [layout.indicesBuffer as ArrayBuffer, layout.weightsBuffer as ArrayBuffer]
+    );
+  } else {
+    // SAB: the main thread reads the shared buffers directly; only the rig
+    // metadata is returned.
+    post({ type: 'RIG_DONE', payload: { rig }, msgId });
   }
 }
 
-function distToSegment(px: number, py: number, pz: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number): number {
-  const abx = bx - ax;
-  const aby = by - ay;
-  const abz = bz - az;
-  const apx = px - ax;
-  const apy = py - ay;
-  const apz = pz - az;
-
-  const abLenSq = abx * abx + aby * aby + abz * abz;
-  if (abLenSq < 1e-8) {
-    return Math.sqrt(apx * apx + apy * apy + apz * apz);
-  }
-
-  const t = Math.max(0, Math.min(1, (apx * abx + apy * aby + apz * abz) / abLenSq));
-  const projX = ax + t * abx;
-  const projY = ay + t * aby;
-  const projZ = az + t * abz;
-
-  const dx = px - projX;
-  const dy = py - projY;
-  const dz = pz - projZ;
-  return Math.sqrt(dx * dx + dy * dy + dz * dz);
-}
-
-function calculateBoneWeights(
-  positions: Float32Array,
-  rig: SkeletonRig,
-  falloff: number,
-  skinIndices: Uint16Array,
-  skinWeights: Float32Array
-): void {
-  const vertexCount = positions.length / 3;
-  const boneTypes = Object.keys(rig.joints) as JointType[];
-  const bonePositions = boneTypes.map(type => rig.joints[type].position);
-
-  // Build bone segments from hierarchy
-  const segments: { boneIdx: number; ax: number; ay: number; az: number; bx: number; by: number; bz: number }[] = [];
-  for (let b = 0; b < boneTypes.length; b++) {
-    const parentType = boneTypes[b];
-    const parentPos = rig.joints[parentType].position;
-    const children = rig.hierarchy[parentType] || [];
-    
-    if (children.length > 0) {
-      for (const childType of children) {
-        const childPos = rig.joints[childType].position;
-        segments.push({
-          boneIdx: b,
-          ax: parentPos.x, ay: parentPos.y, az: parentPos.z,
-          bx: childPos.x, by: childPos.y, bz: childPos.z,
-        });
-      }
-    } else {
-      // Leaf joint: point capsule
-      segments.push({
-        boneIdx: b,
-        ax: parentPos.x, ay: parentPos.y, az: parentPos.z,
-        bx: parentPos.x, by: parentPos.y, bz: parentPos.z,
-      });
-    }
-  }
-
-  for (let i = 0; i < vertexCount; i++) {
-    const vx = positions[i * 3 + 0];
-    const vy = positions[i * 3 + 1];
-    const vz = positions[i * 3 + 2];
-    
-    const distances: { index: number, weight: number }[] = [];
-    
-    for (const seg of segments) {
-      const dist = distToSegment(vx, vy, vz, seg.ax, seg.ay, seg.az, seg.bx, seg.by, seg.bz);
-      const weight = 1.0 / Math.pow(dist + 0.001, falloff);
-      distances.push({ index: seg.boneIdx, weight });
-    }
-    
-    distances.sort((a, b) => b.weight - a.weight);
-    const top4 = distances.slice(0, 4);
-    const totalWeight = top4.reduce((sum, d) => sum + d.weight, 0);
-    
-    skinIndices[i * 4 + 0] = top4[0]?.index ?? 0;
-    skinIndices[i * 4 + 1] = top4[1]?.index ?? 0;
-    skinIndices[i * 4 + 2] = top4[2]?.index ?? 0;
-    skinIndices[i * 4 + 3] = top4[3]?.index ?? 0;
-    
-    skinWeights[i * 4 + 0] = (top4[0]?.weight ?? 0) / totalWeight;
-    skinWeights[i * 4 + 1] = (top4[1]?.weight ?? 0) / totalWeight;
-    skinWeights[i * 4 + 2] = (top4[2]?.weight ?? 0) / totalWeight;
-    skinWeights[i * 4 + 3] = (top4[3]?.weight ?? 0) / totalWeight;
-  }
-}
-
-self.onmessage = async (e: MessageEvent) => {
-  const { type, payload, msgId } = e.data;
-
+async function handleMessage(e: MessageEvent): Promise<void> {
+  const data = e?.data ?? {};
+  const { type, payload, msgId } = data;
   try {
     if (type === 'INIT') {
-      const { modelPath } = payload;
-      try {
-        ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/';
-        session = await ort.InferenceSession.create(modelPath, {
-          executionProviders: ['webgpu', 'webgl', 'wasm']
-        });
-      } catch (err: any) {
-        // Fall back gracefully to procedural joint estimation
-        session = null;
-      }
-      (self as any).postMessage({ type: 'INIT_DONE', msgId });
-    } 
-    else if (type === 'RIG') {
-      const { mode, posBuffer, indicesBuffer, weightsBuffer, falloff } = payload;
-      const positions = new Float32Array(posBuffer);
-      const skinIndices = new Uint16Array(indicesBuffer);
-      const skinWeights = new Float32Array(weightsBuffer);
-
-      const rig = await detectJoints(positions);
-      calculateBoneWeights(positions, rig, falloff, skinIndices, skinWeights);
-
-      if (mode === 'TRANSFERABLE') {
-        (self as any).postMessage({
-          type: 'RIG_DONE',
-          payload: { rig, indicesBuffer, weightsBuffer },
-          msgId
-        }, [indicesBuffer, weightsBuffer]);
-      } else {
-        (self as any).postMessage({ type: 'RIG_DONE', payload: { rig }, msgId });
-      }
+      await handleInit(payload, msgId);
+    } else if (type === 'RIG') {
+      await handleRig(payload, msgId);
+    } else {
+      post({ type: 'ERROR', payload: `ERR_UNKNOWN_MESSAGE: ${String(type)}`, msgId });
     }
   } catch (err: any) {
-    (self as any).postMessage({ type: 'ERROR', payload: err.message, msgId });
+    // Never leave the main-thread request waiting: report the failure with the
+    // original msgId so AutoRigger rejects exactly this request.
+    const message = err?.message ? String(err.message) : String(err);
+    try {
+      post({ type: 'ERROR', payload: message, msgId });
+    } catch (postErr) {
+      console.error('[rigWorker] failed to post ERROR:', postErr);
+    }
   }
+}
+
+// Serialize the message pipeline. Each handler is fully awaited before the
+// next message is processed; the per-message try/catch inside handleMessage
+// guarantees the chain never breaks.
+let messageChain: Promise<void> = Promise.resolve();
+(self as any).onmessage = (e: MessageEvent) => {
+  messageChain = messageChain
+    .then(() => handleMessage(e))
+    .catch((err) => {
+      console.error('[rigWorker] message chain failure:', err);
+    });
 };

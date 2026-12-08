@@ -18,7 +18,10 @@
     "dev": "tsup src/index.ts --format cjs,esm --dts --watch",
     "lint": "eslint src --ext .ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:node": "node --test tests/*.test.mjs",
+    "probe": "node probe/build.mjs && node --expose-gc probe/dist/probe.mjs --strict",
+    "probe:memory": "node probe/build.mjs && node --expose-gc probe/dist/memory-rounds.mjs"
   },
   "repository": {
     "type": "git",
