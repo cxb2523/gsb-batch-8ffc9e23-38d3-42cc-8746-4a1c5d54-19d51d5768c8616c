@@ -1,0 +1,78 @@
+{
+  "name": "paperjs-offset",
+  "version": "2.2.2",
+  "description": "An offset function for paperjs path.",
+  "main": "dist/index.cjs",
+  "module": "dist/index.mjs",
+  "types": "dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs",
+      "default": "./dist/index.mjs"
+    },
+    "./dist/index.cjs": "./dist/index.cjs",
+    "./dist/index.umd.js": "./dist/index.umd.js",
+    "./dist/index.umd.min.js": "./dist/index.umd.min.js",
+    "./dist/index.mjs": "./dist/index.mjs",
+    "./package.json": "./package.json"
+  },
+  "browser": "dist/index.umd.min.js",
+  "unpkg": "dist/index.umd.min.js",
+  "jsdelivr": "dist/index.umd.min.js",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "clean": "rimraf dist .build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "npm run typecheck",
+    "build": "npm run clean && npm run build:ts && npm run build:bundles",
+    "build:ts": "tsc -p tsconfig.json",
+    "build:bundles": "node build.js",
+    "generate:icon": "npm run build && node scripts/generate-icon.js",
+    "build:dev-site": "npm run build && node scripts/build-dev-site.js",
+    "prepack": "npm run build:dev-site",
+    "prepublishOnly": "npm run release:check",
+    "test": "npm run build && npm run test:smoke && npm run test:regression && npm run test:stress:run && npm run test:fuzz:run",
+    "test:regression": "node --test test/regression.js test/runtime-lifecycle.js",
+    "test:dev-site": "npm run build:dev-site && node test/dev-site.js",
+    "test:dev-site:run": "node test/dev-site.js",
+    "test:smoke": "node test/smoke.js",
+    "test:stress": "npm run build && npm run test:stress:run",
+    "test:stress:quick": "npm run build && node test/stress.js --groups=showcase-offset,closed-offset,smooth-offset,compound-offset,stroke-offset,edge-case",
+    "test:stress:boundary": "npm run build && node test/stress.js --groups=boundary-offset,boundary-compound,boundary-stroke",
+    "test:fuzz": "npm run build && npm run test:fuzz:run",
+    "test:fuzz:run": "node test/fuzz.js",
+    "test:stress:run": "node test/stress.js",
+    "benchmark": "npm run build && node test/benchmark.js",
+    "release:check": "npm run lint && npm test && npm run build:dev-site && npm run test:dev-site:run && npm audit --registry=https://registry.npmjs.org && npm pack --dry-run --ignore-scripts",
+    "release:prepare": "node scripts/prepare-release.js",
+    "release:major": "npm run release:prepare -- major",
+    "release:minor": "npm run release:prepare -- minor",
+    "release:patch": "npm run release:prepare -- patch",
+    "release:ship": "node scripts/ship-release.js",
+    "release:publish": "npm publish --registry=https://registry.npmjs.org"
+  },
+  "devDependencies": {
+    "@rollup/plugin-terser": "1.0.0",
+    "paper": "0.12.18",
+    "rimraf": "6.1.3",
+    "rollup": "4.62.2",
+    "typescript": "5.9.3"
+  },
+  "author": "glenzli",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/glenzli/paperjs-offset.git"
+  },
+  "bugs": {
+    "url": "https://github.com/glenzli/paperjs-offset/issues"
+  },
+  "keywords": [
+    "paperjs",
+    "offset"
+  ]
+}
