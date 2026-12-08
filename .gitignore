@@ -1,0 +1,30 @@
+# WASM build outputs
+js/wasm-pkg/
+wasm/target/
+wasm/Cargo.lock
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor directories
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Dependencies
+node_modules/
+
+# Claude Code agent worktrees
+.claude/worktrees/
+
+# Written by tools/local-version.mjs for local validation runs
+/version.json

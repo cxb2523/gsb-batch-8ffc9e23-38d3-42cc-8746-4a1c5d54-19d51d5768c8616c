@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebGPU Compute Shader Examples — WGSL GPGPU demos in the browser</title>
+    <meta name="description" content="Twenty-five interactive WebGPU compute shader examples in WGSL: SPH fluid simulation, molecular dynamics, boids flocking, Game of Life, Gray-Scott reaction-diffusion, wave equation, falling sand, Perlin/simplex noise, GPU FFT audio visualizer, bitonic and radix sort, k-means clustering, Voronoi jump flooding, maze solving, cloth simulation, a Monte Carlo path tracer, an MNIST CNN trained and run in the browser, Barnes-Hut N-body gravity, GPU convolution reverb, ray-marched 3D fractals, 3D diffusion-limited aggregation, Gaussian blur, matrix multiplication, and Rust/WebAssembly integration. Runs in your browser, no install.">
+    <meta name="author" content="Scott Friedman">
+    <link rel="canonical" href="https://scttfrdmn.github.io/webgpu-compute-exploration/">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="WebGPU Compute Shader Examples">
+    <meta property="og:description" content="Interactive WGSL compute demos: SPH fluid, molecular dynamics, boids, Game of Life, reaction-diffusion, water waves, falling sand, procedural noise, FFT audio, GPU sorting, k-means, Voronoi, mazes, cloth, path tracing, MNIST, N-body, reverb, ray-marched fractals, 3D DLA, and Rust/WASM. Runs in the browser.">
+    <meta property="og:url" content="https://scttfrdmn.github.io/webgpu-compute-exploration/">
+    <meta property="og:image" content="https://scttfrdmn.github.io/webgpu-compute-exploration/assets/social-preview.png">
+    <meta property="og:image:width" content="1280">
+    <meta property="og:image:height" content="640">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="theme-color" content="#0d1117">
+    <link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+    <header class="hero">
+        <div class="inner">
+            <h1>WebGPU <span>Compute</span> Exploration</h1>
+            <p>Twenty-five interactive examples of GPU computing with WebGPU compute shaders written in WGSL, from basic
+            parallel operations to real-time physics simulations and ray-marched fractals. Each interactive example is
+            set up as you scroll to it and runs when you press <strong>Start</strong>. Three of them are worked up as
+            <a href="#reference-investigations">reference investigations</a>: a question, a measurement protocol, a
+            check against an independent reference, and predictions you can test on your own GPU.</p>
+            <div class="hero-links">
+                <div id="gpu-status" class="status">Checking WebGPU support…</div>
+                <a href="learn.html">Learning path</a>
+                <a href="validate.html">Validate on your GPU</a>
+                <span id="level-picker"></span>
+                <a href="https://github.com/scttfrdmn/webgpu-compute-exploration">Source on GitHub</a>
+                <a href="https://caniuse.com/webgpu">Browser support</a>
+                <button id="btn-device-report" type="button">Copy device report</button>
+                <a href="https://github.com/scttfrdmn/webgpu-compute-exploration/issues/new?template=device-report.md"
+                   target="_blank" rel="noopener">Share it in a new issue</a>
+                <span id="device-report-feedback" class="device-report-feedback" aria-live="polite"></span>
+            </div>
+            <div class="device-report">
+                <p class="hint">The device report lists your browser, GPU adapter, features and limits, and what the
+                examples you tried measured this session. It is only copied to your clipboard — nothing is sent
+                anywhere unless you paste it yourself.</p>
+                <details id="device-report-details">
+                    <summary>Preview the device report</summary>
+                    <pre id="device-report-preview">Open to build the report.</pre>
+                </details>
+            </div>
+        </div>
+    </header>
+
+    <nav class="toc" aria-label="Examples">
+        <ul>
+            <li><a href="#vector-addition">1 Vectors</a></li>
+            <li><a href="#matrix-multiplication">2 Matrices</a></li>
+            <li><a href="#gaussian-blur">3 Blur</a></li>
+            <li><a href="#game-of-life">4 Life</a></li>
+            <li><a href="#molecular-dynamics">5 Molecules</a></li>
+            <li><a href="#sph-fluid">6 Fluid</a></li>
+            <li><a href="#ray-marching">7 Fractals</a></li>
+            <li><a href="#boids">8 Boids</a></li>
+            <li><a href="#dla">9 DLA</a></li>
+            <li><a href="#reaction-diffusion">10 Turing</a></li>
+            <li><a href="#wave-equation">11 Waves</a></li>
+            <li><a href="#falling-sand">12 Sand</a></li>
+            <li><a href="#noise">13 Noise</a></li>
+            <li><a href="#fft-audio">14 FFT</a></li>
+            <li><a href="#parallel-sort">15 Sorting</a></li>
+            <li><a href="#kmeans">16 K-means</a></li>
+            <li><a href="#voronoi">17 Voronoi</a></li>
+            <li><a href="#maze">18 Maze</a></li>
+            <li><a href="#cloth">19 Cloth</a></li>
+            <li><a href="#path-tracer">20 Path tracing</a></li>
+            <li><a href="#mnist-train">21 Train</a></li>
+            <li><a href="#mnist-recognize">22 Digits</a></li>
+            <li><a href="#nbody">23 N-body</a></li>
+            <li><a href="#convolution-reverb">24 Reverb</a></li>
+            <li><a href="#wasm-mandelbrot">25 WASM</a></li>
+        </ul>
+    </nav>
+
+    <main class="page">
+    <div id="first-visit" hidden></div>
+    <section class="flagships" id="reference-investigations" aria-labelledby="reference-investigations-title">
+        <h2 class="group-title" id="reference-investigations-title">Reference investigations</h2>
+        <p class="hint">Three examples set the standard for the rest: each asks one question, sweeps it with a fixed
+        protocol (warm-up, repeats, medians and interquartile ranges), verifies the GPU's answers against an
+        independent CPU reference, and tests its predictions against what your GPU measures. Nothing runs until you
+        press Run on a Measure tab.</p>
+        <div id="flagship-cards" class="flagship-cards">
+            <noscript><p class="hint">The cards are built with JavaScript. The three investigations are
+            <a href="#matrix-multiplication">Matrix Multiplication</a>, <a href="#nbody">N-Body Gravity</a> and
+            <a href="#parallel-sort">Parallel Sorting</a>.</p></noscript>
+        </div>
+    </section>
+
+    <h2 class="group-title">Compute basics</h2>
+
+    <section class="example" id="vector-addition">
+        <h3><span class="num">1</span>Vector Addition</h3>
+        <p>Adds two vectors of one million numbers in parallel on the GPU, one invocation per element.</p>
+        <button id="btn-vector-add">Run Vector Addition</button>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Press Run and read the report: it says how long one million additions took and whether the GPU's answers passed the check.</p>
+        <div id="output-vector-add" class="output"></div>
+    </section>
+
+    <section class="example" id="matrix-multiplication">
+        <h3><span class="num">2</span>Matrix Multiplication</h3>
+        <p>Multiplies two 512×512 matrices with 2D workgroups, a fundamental operation in ML and graphics.</p>
+        <button id="btn-matrix-mul">Run Matrix Multiplication</button>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Press Run and compare the times in the report. The wall time counts the whole trip to the GPU and back; the GPU time, if your browser can measure it, counts only the math, and it is often much smaller.</p>
+        <div id="output-matrix-mul" class="output"></div>
+    </section>
+
+    <section class="example" id="gaussian-blur">
+        <h3><span class="num">3</span>Image Processing: Gaussian Blur</h3>
+        <p>Applies a 25×25 Gaussian blur (σ = 4) to a sharp-edged test image with a compute shader.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Press Run and compare the two pictures: the hard edges of the checkerboard turn soft, and the thinnest rings and lines fade into a gray blur.</p>
+        <div class="stage">
+            <div class="image-pair">
+                <figure>
+                    <canvas id="canvas-original" width="512" height="512"></canvas>
+                    <figcaption>Original</figcaption>
+                </figure>
+                <figure>
+                    <canvas id="canvas-blurred" width="512" height="512"></canvas>
+                    <figcaption>Blurred (GPU)</figcaption>
+                </figure>
+            </div>
+            <div class="run-overlay"><button id="btn-image-blur" class="primary">▶ Run Image Blur</button></div>
+        </div>
+        <div id="output-image-blur" class="output"></div>
+    </section>
+
+    <h2 class="group-title">Simulations &amp; rendering</h2>
+
+    <section class="example" id="game-of-life">
+        <h3><span class="num">4</span>Conway's Game of Life</h3>
+        <p>A 200×150 cellular automaton; each generation is one compute dispatch.</p>
+        <div class="controls">
+            <button id="btn-gol-start" class="primary">▶ Start</button>
+            <button id="btn-gol-pause">⏸ Pause</button>
+            <button id="btn-gol-step">⏭ Step</button>
+            <button id="btn-gol-clear">Clear</button>
+            <button id="btn-gol-random">Random</button>
+            <label for="gol-speed">Speed</label>
+            <input type="range" id="gol-speed" min="1" max="60" value="10">
+            <span id="gol-speed-value">10 fps</span>
+        </div>
+        <div class="seed-buttons">
+            <span class="label">Patterns</span>
+            <button class="seed-btn" data-seed="glider">Glider</button>
+            <button class="seed-btn" data-seed="lwss">Lightweight Spaceship</button>
+            <button class="seed-btn" data-seed="pulsar">Pulsar</button>
+            <button class="seed-btn" data-seed="pentadecathlon">Pentadecathlon</button>
+            <button class="seed-btn" data-seed="gosper-gun">Gosper Glider Gun</button>
+            <button class="seed-btn" data-seed="acorn">Acorn</button>
+            <button class="seed-btn" data-seed="r-pentomino">R-Pentomino</button>
+            <button class="seed-btn" data-seed="diehard">Diehard</button>
+        </div>
+        <p class="hint"><strong>Interaction:</strong> click a cell to toggle it.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Green cells are alive and dark ones are dead. Load the Glider and press Start: five cells crawl across the grid on a slant, and when they leave one edge they come back on the other side.</p>
+        <canvas id="canvas-gol" class="interactive" width="800" height="600"></canvas>
+        <div id="output-gol" class="output"></div>
+    </section>
+
+    <section class="example" id="molecular-dynamics">
+        <h3><span class="num">5</span>Molecular Dynamics</h3>
+        <p>Atoms interacting through the Lennard-Jones potential in a periodic 3D box, all forces computed on the GPU.</p>
+        <div class="controls">
+            <button id="btn-md-start" class="primary">▶ Start</button>
+            <button id="btn-md-pause">⏸ Pause</button>
+            <button id="btn-md-reset">Reset</button>
+            <label for="md-atoms">Atoms</label>
+            <input type="range" id="md-atoms" min="100" max="5000" value="1000" step="100">
+            <span id="md-atoms-value">1000</span>
+            <label for="md-temp">Temperature</label>
+            <input type="range" id="md-temp" min="1" max="100" value="30">
+            <span id="md-temp-value">30</span>
+        </div>
+        <p class="hint"><strong>Camera:</strong> drag to rotate · wheel to zoom · right-drag to pan</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Each ball is an atom: blue ones are slow and red ones are fast. Move the Temperature slider and watch the atoms speed up and turn red, or slow down and turn blue.</p>
+        <canvas id="canvas-md" width="1000" height="700"></canvas>
+        <div id="output-md" class="output"></div>
+    </section>
+
+    <section class="example" id="sph-fluid">
+        <h3><span class="num">6</span>SPH Fluid</h3>
+        <p>2D Smoothed Particle Hydrodynamics: a dam-break fluid with pressure, viscosity and gravity.</p>
+        <div class="controls">
+            <button id="btn-sph-start" class="primary">▶ Start</button>
+            <button id="btn-sph-pause">⏸ Pause</button>
+            <button id="btn-sph-reset">Reset</button>
+            <button id="btn-sph-spawn">Add Water</button>
+            <label for="sph-gravity">Gravity</label>
+            <input type="range" id="sph-gravity" min="0" max="100" value="50">
+            <span id="sph-gravity-value">50</span>
+            <span class="control" data-level="intermediate"><label for="sph-viscosity">Viscosity</label>
+            <input type="range" id="sph-viscosity" min="1" max="100" value="30">
+            <span id="sph-viscosity-value">30</span></span>
+        </div>
+        <p class="hint"><strong>Add Water</strong> drops a block of 100 particles from the top (up to 4,000 in total).</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Press Start: the block of water collapses, splashes across the box and sloshes until it settles. Slow water is blue and fast water turns cyan.</p>
+        <canvas id="canvas-sph" width="1000" height="700" style="background: #0a0a1a;"></canvas>
+        <div id="output-sph" class="output"></div>
+    </section>
+
+    <section class="example" id="ray-marching">
+        <h3><span class="num">7</span>Ray Marching: 3D Fractals</h3>
+        <p>Sphere tracing of distance-estimated fractals in a fragment shader, with lighting and ambient occlusion.</p>
+        <div class="controls">
+            <label for="fractal-type">Fractal</label>
+            <select id="fractal-type">
+                <option value="mandelbulb">Mandelbulb</option>
+                <option value="julia">Julia Set</option>
+                <option value="menger">Menger Sponge</option>
+                <option value="mandelbox">Mandelbox</option>
+            </select>
+            <span class="control" data-level="intermediate"><label for="fractal-power">Power</label>
+            <input type="range" id="fractal-power" min="2" max="12" value="8">
+            <span id="fractal-power-value">8</span></span>
+            <span class="control" data-level="advanced"><label for="fractal-quality">Quality</label>
+            <input type="range" id="fractal-quality" min="32" max="256" value="128" step="32">
+            <span id="fractal-quality-value">128</span></span>
+        </div>
+        <p class="hint"><strong>Camera:</strong> auto-rotates · drag to rotate · wheel to zoom. Renders only while on screen.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Look closely at the surface while it turns: the same bumps and folds appear again at smaller and smaller sizes. Pick another fractal to see a different shape built the same way.</p>
+        <canvas id="canvas-fractal" width="1000" height="700"></canvas>
+        <div id="output-fractal" class="output"></div>
+    </section>
+
+    <section class="example" id="boids">
+        <h3><span class="num">8</span>Boids Flocking</h3>
+        <p>Craig Reynolds' flocking rules — separation, alignment and cohesion — for up to 10,000 agents.</p>
+        <div class="controls">
+            <button id="btn-boids-start" class="primary">▶ Start</button>
+            <button id="btn-boids-pause">⏸ Pause</button>
+            <button id="btn-boids-reset">Reset</button>
+            <label for="boids-count">Boids</label>
+            <input type="range" id="boids-count" min="100" max="10000" value="2000" step="100">
+            <span id="boids-count-value">2000</span>
+            <label for="boids-speed">Speed</label>
+            <input type="range" id="boids-speed" min="10" max="100" value="40">
+            <span id="boids-speed-value">40</span>
+        </div>
+        <div class="seed-buttons">
+            <span class="label">Behaviors</span>
+            <button class="boids-behavior" data-behavior="flock">Normal Flocking</button>
+            <button class="boids-behavior" data-behavior="predator">Add Predator</button>
+            <button class="boids-behavior" data-behavior="scatter">Scatter</button>
+            <button class="boids-behavior" data-behavior="vortex">Vortex</button>
+        </div>
+        <p class="hint"><strong>Interaction:</strong> hold the left mouse button to attract boids, the right button to repel them.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> At first every boid flies its own way; within a few seconds they gather into flocks that turn together, with no leader. Green boids are slow, yellow ones fast, and the one red boid hunts the others after Add Predator.</p>
+        <canvas id="canvas-boids" class="interactive" width="1000" height="700" style="background: #0a0a1a;"></canvas>
+        <div id="output-boids" class="output"></div>
+    </section>
+
+    <section class="example" id="dla">
+        <h3><span class="num">9</span>Diffusion-Limited Aggregation (3D)</h3>
+        <p>Random walkers drift through a 64³ grid and stick to the growing structure, forming branching, coral-like growth.</p>
+        <div class="controls">
+            <button id="btn-dla-start" class="primary">▶ Start</button>
+            <button id="btn-dla-pause">⏸ Pause</button>
+            <button id="btn-dla-reset">Reset</button>
+            <label for="dla-rate">Walk steps / frame</label>
+            <input type="range" id="dla-rate" min="1" max="50" value="10">
+            <span id="dla-rate-value">10</span>
+            <span class="control" data-level="intermediate"><label for="dla-stickiness">Stickiness</label>
+            <input type="range" id="dla-stickiness" min="1" max="100" value="50">
+            <span id="dla-stickiness-value">50%</span></span>
+        </div>
+        <div class="seed-buttons">
+            <span class="label">Seeds</span>
+            <button class="dla-seed" data-seed="center">Single Center</button>
+            <button class="dla-seed" data-seed="line">Horizontal Line</button>
+            <button class="dla-seed" data-seed="circle">Circle</button>
+            <button class="dla-seed" data-seed="multiple">Multiple Seeds</button>
+        </div>
+        <p class="hint"><strong>Camera:</strong> drag to rotate · wheel to zoom</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Press Start and watch branches grow out from the seed, gold near the center and blue farther out. The tips grow fastest, because wandering particles bump into them before they can reach the gaps.</p>
+        <canvas id="canvas-dla" class="square" width="1000" height="1000"></canvas>
+        <div id="output-dla" class="output"></div>
+    </section>
+
+    <section class="example" id="reaction-diffusion">
+        <h3><span class="num">10</span>Reaction-Diffusion (Gray-Scott)</h3>
+        <p>Two chemicals diffuse and react on a 512×384 wrap-around grid, growing coral, spots, mazes and other Turing patterns.</p>
+        <div class="controls">
+            <button id="btn-rd-start" class="primary">▶ Start</button>
+            <button id="btn-rd-pause">⏸ Pause</button>
+            <button id="btn-rd-reset">Reset</button>
+            <span class="control" data-level="intermediate"><label for="rd-feed">Feed</label>
+            <input type="range" id="rd-feed" min="0.010" max="0.100" step="0.0001" value="0.0545">
+            <span id="rd-feed-value">0.0545</span></span>
+            <span class="control" data-level="intermediate"><label for="rd-kill">Kill</label>
+            <input type="range" id="rd-kill" min="0.040" max="0.075" step="0.0001" value="0.062">
+            <span id="rd-kill-value">0.0620</span></span>
+            <label for="rd-speed">Steps / frame</label>
+            <input type="range" id="rd-speed" min="1" max="32" value="12">
+            <span id="rd-speed-value">12</span>
+            <span class="control" data-level="intermediate"><label for="rd-palette">Colors</label>
+            <select id="rd-palette">
+                <option value="0">Ocean</option>
+                <option value="1">Magma</option>
+                <option value="2">Mono</option>
+            </select></span>
+        </div>
+        <div class="seed-buttons">
+            <span class="label">Presets</span>
+            <button class="rd-preset" data-preset="coral">Coral</button>
+            <button class="rd-preset" data-preset="mitosis">Mitosis</button>
+            <button class="rd-preset" data-preset="maze">Maze</button>
+            <button class="rd-preset" data-preset="holes">Holes</button>
+            <button class="rd-preset" data-preset="chaos">Chaos</button>
+            <button class="rd-preset" data-preset="cells">Cells</button>
+        </div>
+        <p class="hint"><strong>Interaction:</strong> hold the left mouse button and drag to paint chemical V. A preset or Reset reseeds the grid.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Press Start and watch patterns grow out of the small square patches until they fill the grid. Bright areas hold a lot of the second chemical; each preset gives a different pattern from the same two rules.</p>
+        <canvas id="canvas-rd" class="interactive" width="1024" height="768"></canvas>
+        <div id="output-rd" class="output"></div>
+    </section>
+
+    <section class="example" id="wave-equation">
+        <h3><span class="num">11</span>Wave Equation</h3>
+        <p>Ripples spread, reflect and interfere on a 512×384 water surface, solved with finite differences on the 2D wave equation and lit from its surface normals.</p>
+        <div class="controls">
+            <button id="btn-wave-start" class="primary">▶ Start</button>
+            <button id="btn-wave-pause">⏸ Pause</button>
+            <button id="btn-wave-reset">Reset</button>
+            <label for="wave-speed">Wave speed (C)</label>
+            <input type="range" id="wave-speed" min="0.10" max="0.70" step="0.01" value="0.50">
+            <span id="wave-speed-value">0.50</span>
+            <label for="wave-damping">Damping</label>
+            <input type="range" id="wave-damping" min="0" max="0.02" step="0.001" value="0.004">
+            <span id="wave-damping-value">0.004</span>
+            <label for="wave-steps">Steps / frame</label>
+            <input type="range" id="wave-steps" min="1" max="16" value="4">
+            <span id="wave-steps-value">4</span>
+            <button id="btn-wave-rain">Rain: off</button>
+            <button id="btn-wave-absorb" data-level="intermediate">Absorbing edges: off</button>
+        </div>
+        <div class="seed-buttons">
+            <span class="label">Presets</span>
+            <button class="wave-preset" data-preset="open">Open water</button>
+            <button class="wave-preset" data-preset="slit">Double slit</button>
+            <button class="wave-preset" data-preset="ellipse">Ellipse</button>
+        </div>
+        <p class="hint"><strong>Interaction:</strong> click to drop a ripple, hold to keep dropping them · shift-drag to draw walls. Reset clears the water and keeps the walls; a preset replaces both.</p>
+        <p class="look-for" data-levels="beginner" hidden><strong>What to look for:</strong> Click the water and watch the ring spread and bounce off the edges. Where two crests meet, the water rises higher; where a crest meets a trough, it goes flat.</p>
+        <p class="look-for" data-levels="intermediate" hidden><strong>What to look for:</strong> Try Double slit: the waves coming through the two gaps overlap into a fan of strong and calm bands, the same interference pattern light makes. Turn on Absorbing edges and the reflections from the border fade away.</p>
+        <canvas id="canvas-wave" class="interactive" width="1024" height="768"></canvas>
+        <div id="output-wave" class="output"></div>
+    </section>
+
+    <section class="example" id="falling-sand">
+        <h3><span class="num">12</span>Falling Sand</h3>
+        <p>Sand, water, oil, fire, plants and acid on a 320×240 grid. Every step, one GPU thread per 2×2 block moves and reacts its four cells (the Margolus neighborhood), so grains never collide.</p>
+        <div class="controls">
+            <button id="btn-sand-start" class="primary">▶ Start</button>
+            <button id="btn-sand-pause">⏸ Pause</button>
+            <button id="btn-sand-clear">Clear</button>
+            <button id="btn-sand-sandbox">Sandbox</button>
+            <label for="sand-brush">Brush</label>
+            <input type="range" id="sand-brush" min="1" max="30" value="6">
+            <span id="sand-brush-value">6</span>
+            <label for="sand-speed">Steps / frame</label>
+            <input type="range" id="sand-speed" min="1" max="8" value="3">
+            <span id="sand-speed-value">3</span>
+        </div>
+        <div class="seed-buttons">
+            <span class="label">Material</span>
+            <button class="sand-material" data-material="2">Sand</button>
+            <button class="sand-material" data-material="3">Water</button>
+            <button class="sand-material" data-material="1">Stone</button>
+            <button class="sand-material" data-material="4">Oil</button>
+            <button class="sand-material" data-material="5">Fire</button>
+            <button class="sand-material" data-material="6">Plant</button>
+            <button class="sand-material" data-material="7">Acid</button>
+            <button class="sand-material" data-material="0">Eraser</button>
+        </div>
+        <p class="hint"><strong>Interaction:</strong> hold the left mouse button to paint the selected material, the right button to erase; painting also works while paused. Try fire on the oil, or acid on stone.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Press Start: sand falls and piles into a heap with sloped sides, while water runs out flat. Paint fire on the oil in the basin and watch it burn from the top down.</p>
+        <canvas id="canvas-sand" class="interactive" width="960" height="720" style="image-rendering: pixelated;"></canvas>
+        <div id="output-sand" class="output"></div>
+    </section>
+
+    <section class="example" id="noise">
+        <h3><span class="num">13</span>Procedural Noise</h3>
+        <p>A compute shader evaluates 3D Perlin or simplex noise as fractal Brownian motion, with optional ridges and domain warping, for every pixel; a render pass colors it as terrain, clouds, marble or grayscale.</p>
+        <div class="controls">
+            <button id="btn-noise-animate" class="primary">▶ Animate</button>
+            <button id="btn-noise-reset-view">Reset view</button>
+            <span class="control" data-level="intermediate"><label for="noise-type">Noise</label>
+            <select id="noise-type">
+                <option value="0">Perlin</option>
+                <option value="1">Simplex</option>
+            </select></span>
+            <label for="noise-color">Colors</label>
+            <select id="noise-color">
+                <option value="0">Terrain</option>
+                <option value="1">Clouds</option>
+                <option value="2">Marble</option>
+                <option value="3">Grayscale</option>
+            </select>
+            <span class="control" data-level="intermediate"><label for="noise-ridged">Ridged</label>
+            <input type="checkbox" id="noise-ridged"></span>
+        </div>
+        <div class="controls" data-level="intermediate">
+            <label for="noise-frequency">Frequency</label>
+            <input type="range" id="noise-frequency" min="0.5" max="10" step="0.1" value="2.5">
+            <span id="noise-frequency-value">2.5</span>
+            <label for="noise-octaves">Octaves</label>
+            <input type="range" id="noise-octaves" min="1" max="8" step="1" value="7">
+            <span id="noise-octaves-value">7</span>
+            <span class="control" data-level="advanced"><label for="noise-lacunarity">Lacunarity</label>
+            <input type="range" id="noise-lacunarity" min="1.5" max="3" step="0.05" value="2">
+            <span id="noise-lacunarity-value">2.00</span></span>
+            <span class="control" data-level="advanced"><label for="noise-gain">Persistence</label>
+            <input type="range" id="noise-gain" min="0.2" max="0.8" step="0.01" value="0.5">
+            <span id="noise-gain-value">0.50</span></span>
+            <label for="noise-warp">Warp</label>
+            <input type="range" id="noise-warp" min="0" max="4" step="0.1" value="0.4">
+            <span id="noise-warp-value">0.4</span>
+        </div>
+        <div class="seed-buttons">
+            <span class="label">Presets</span>
+            <button class="noise-preset" data-preset="terrain">Terrain</button>
+            <button class="noise-preset" data-preset="mountains">Mountains</button>
+            <button class="noise-preset" data-preset="clouds">Clouds</button>
+            <button class="noise-preset" data-preset="marble">Marble</button>
+            <button class="noise-preset" data-preset="gray">Warped</button>
+        </div>
+        <p class="hint"><strong>Interaction:</strong> drag to pan · wheel to zoom. Animate moves through the third (time) dimension of the noise.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> The picture looks random but is smooth: points close together get similar values, so it reads as land, clouds or marble. Zoom in and you find smaller bumps sitting on the big ones.</p>
+        <canvas id="canvas-noise" class="interactive" width="1024" height="768"></canvas>
+        <div id="output-noise" class="output"></div>
+    </section>
+
+    <h2 class="group-title">Algorithms &amp; signal processing</h2>
+
+    <section class="example" id="fft-audio">
+        <h3><span class="num">14</span>FFT Audio Visualizer</h3>
+        <p>A real-time spectrum analyzer: the Web Audio API supplies raw samples, and the GPU applies a Hann window, runs a radix-2 Cooley-Tukey FFT (one compute dispatch per stage), converts to dB, keeps a scrolling spectrogram and detects beats.</p>
+        <div class="controls">
+            <button id="btn-fft-synth" class="primary">▶ Synth demo</button>
+            <button id="btn-fft-mic">Microphone</button>
+            <button id="btn-fft-file">Audio file…</button>
+            <input type="file" id="fft-file" accept="audio/*" hidden>
+            <button id="btn-fft-start">Start</button>
+            <button id="btn-fft-pause">Pause</button>
+            <button id="btn-fft-mute">Mute: off</button>
+        </div>
+        <div class="controls">
+            <label for="fft-mode">View</label>
+            <select id="fft-mode">
+                <option value="0">Bars</option>
+                <option value="1">Waveform</option>
+                <option value="2">Spectrogram</option>
+            </select>
+            <span class="control" data-level="advanced"><label for="fft-size">FFT size</label>
+            <select id="fft-size">
+                <option value="1024">1024</option>
+                <option value="2048" selected>2048</option>
+                <option value="4096">4096</option>
+            </select></span>
+            <span class="control" data-level="intermediate"><label for="fft-smoothing">Smoothing</label>
+            <input type="range" id="fft-smoothing" min="0" max="0.95" step="0.05" value="0.6">
+            <span id="fft-smoothing-value">0.60</span></span>
+            <span class="control" data-level="advanced"><label for="fft-range">dB range</label>
+            <input type="range" id="fft-range" min="40" max="140" step="5" value="90">
+            <span id="fft-range-value">90 dB</span></span>
+        </div>
+        <div class="seed-buttons">
+            <span class="label">Presets</span>
+            <button class="fft-preset" data-preset="music">Music</button>
+            <button class="fft-preset" data-preset="fast">Fast response</button>
+            <button class="fft-preset" data-preset="detail">Fine detail</button>
+            <button class="fft-preset" data-preset="calm">Smooth</button>
+        </div>
+        <p class="hint"><strong>Audio:</strong> the synth demo needs no permissions and plays quietly (Mute silences the speakers, not the analysis). The microphone is requested only when you press Microphone and is never played back. Files are decoded locally and loop. The disc in the corner flashes on detected beats.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Press Synth demo. The bars stand for pitches, low on the left and high on the right: three tall bars stay put (the notes of a chord) while one tone slides across, and the disc in the corner flashes on every drum beat.</p>
+        <canvas id="canvas-fft" width="1024" height="512"></canvas>
+        <div id="output-fft" class="output"></div>
+    </section>
+
+    <section class="example" id="parallel-sort">
+        <h3><span class="num">15</span>Parallel Sorting</h3>
+        <p>Bitonic sort and LSD radix sort on the GPU. The benchmark sorts up to 4 million keys, checks the result against the CPU's sort and compares timings; the bar chart animates bitonic sort one compare-exchange stage at a time.</p>
+        <div class="controls">
+            <label for="sort-algorithm">Algorithm</label>
+            <select id="sort-algorithm">
+                <option value="bitonic">Bitonic (global)</option>
+                <option value="bitonic-shared">Bitonic (workgroup memory)</option>
+                <option value="radix">Radix (4-bit LSD)</option>
+            </select>
+            <span class="control" data-level="intermediate"><label for="sort-type">Keys</label>
+            <select id="sort-type">
+                <option value="u32">u32</option>
+                <option value="f32">f32</option>
+            </select></span>
+            <span class="control" data-level="intermediate"><label for="sort-n">N</label>
+            <select id="sort-n">
+                <option value="65536">65,536 (2¹⁶)</option>
+                <option value="262144">262,144 (2¹⁸)</option>
+                <option value="1000000">1,000,000</option>
+                <option value="1048576" selected>1,048,576 (2²⁰)</option>
+                <option value="4194304">4,194,304 (2²²)</option>
+            </select></span>
+            <button id="btn-sort-bench" class="primary">Run benchmark</button>
+        </div>
+        <div class="controls">
+            <button id="btn-sort-play" class="primary">▶ Play</button>
+            <button id="btn-sort-pause">⏸ Pause</button>
+            <button id="btn-sort-step">Step</button>
+            <button id="btn-sort-shuffle">Shuffle</button>
+            <label for="sort-bars">Bars</label>
+            <select id="sort-bars">
+                <option value="512">512</option>
+                <option value="1000">1000 (padded)</option>
+                <option value="1024" selected>1024</option>
+                <option value="2048">2048</option>
+            </select>
+            <label for="sort-pattern">Data</label>
+            <select id="sort-pattern">
+                <option value="random">Random</option>
+                <option value="reversed">Reversed</option>
+                <option value="nearly">Nearly sorted</option>
+                <option value="few">Few unique</option>
+            </select>
+            <label for="sort-speed">Stages / s</label>
+            <input type="range" id="sort-speed" min="1" max="60" value="8">
+            <span id="sort-speed-value">8</span>
+        </div>
+        <p class="hint"><strong>Reading the chart:</strong> background blue/purple marks blocks of size k that sort up/down in the next stage; the strip below pairs each orange bar with the cyan bar j places to its right. Gray bars are padding up to a power of two.</p>
+        <p class="look-for" data-levels="beginner" hidden><strong>What to look for:</strong> Press Play and watch the colors: small groups of bars get sorted first, then joined into bigger groups, until the whole row runs from short dark-blue bars on the left to tall yellow ones on the right.</p>
+        <p class="look-for" data-levels="intermediate" hidden><strong>What to look for:</strong> Watch the strip under the bars: in every stage each orange bar is compared with the cyan bar a fixed distance to its right, whatever the data. Try Reversed: bitonic sort still takes the same number of stages.</p>
+        <canvas id="canvas-sort" width="2048" height="768"></canvas>
+        <div id="output-sort" class="output"></div>
+    </section>
+
+    <section class="example" id="kmeans">
+        <h3><span class="num">16</span>K-Means Clustering</h3>
+        <p>Lloyd's algorithm on up to 500,000 points: each iteration one compute pass assigns every point to its nearest centroid and a two-level workgroup reduction moves each centroid to the mean of its points. Watch the centroids travel, with trails, until no point changes cluster.</p>
+        <div class="controls">
+            <button id="btn-kmeans-start" class="primary">▶ Start</button>
+            <button id="btn-kmeans-pause">⏸ Pause</button>
+            <button id="btn-kmeans-step">Step</button>
+            <button id="btn-kmeans-reset">Reset</button>
+            <button id="btn-kmeans-regenerate">Regenerate data</button>
+            <span class="control" data-level="intermediate"><label for="kmeans-init">Init</label>
+            <select id="kmeans-init">
+                <option value="kmeans++">k-means++</option>
+                <option value="random">Random</option>
+            </select></span>
+            <span class="control" data-level="advanced"><label for="kmeans-voronoi">Voronoi</label>
+            <input type="checkbox" id="kmeans-voronoi" checked></span>
+        </div>
+        <div class="controls">
+            <label for="kmeans-k">K</label>
+            <input type="range" id="kmeans-k" min="2" max="16" step="1" value="5">
+            <span id="kmeans-k-value">5</span>
+            <span class="control" data-level="intermediate"><label for="kmeans-n">Points</label>
+            <input type="range" id="kmeans-n" min="10000" max="500000" step="10000" value="100000">
+            <span id="kmeans-n-value">100k</span></span>
+            <label for="kmeans-blobs">True clusters</label>
+            <input type="range" id="kmeans-blobs" min="1" max="16" step="1" value="5">
+            <span id="kmeans-blobs-value">5</span>
+            <span class="control" data-level="intermediate"><label for="kmeans-noise">Noise</label>
+            <input type="range" id="kmeans-noise" min="0" max="50" step="1" value="5">
+            <span id="kmeans-noise-value">5%</span></span>
+            <span class="control" data-level="intermediate"><label for="kmeans-speed">Iterations / s</label>
+            <input type="range" id="kmeans-speed" min="1" max="60" step="1" value="5">
+            <span id="kmeans-speed-value">5</span></span>
+        </div>
+        <p class="hint"><strong>Controls:</strong> Start iterates until no point changes cluster, Step runs one iteration, Reset picks new initial centroids for the same points, Regenerate draws a new point cloud. Changing K re-initializes; changing the data sliders regenerates.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Press Start and watch the ringed markers (the centroids) move toward the middle of each group of points, leaving trails, until they stop. Each point takes the color of its nearest centroid.</p>
+        <canvas id="canvas-kmeans" width="1024" height="768"></canvas>
+        <div id="output-kmeans" class="output"></div>
+    </section>
+
+    <section class="example" id="voronoi">
+        <h3><span class="num">17</span>Voronoi (Jump Flooding)</h3>
+        <p>The Jump Flooding Algorithm builds a Voronoi diagram and distance field for up to 1024 seeds on a 1024×768 grid in about log2(1024) = 10 compute passes, under Euclidean, Manhattan or Chebyshev distance.</p>
+        <div class="controls">
+            <button id="btn-voronoi-animate" class="primary">▶ Animate</button>
+            <button id="btn-voronoi-random">Random seeds</button>
+            <button id="btn-voronoi-clear">Clear</button>
+            <label for="voronoi-count">Seeds</label>
+            <input type="range" id="voronoi-count" min="2" max="1024" step="1" value="64">
+            <span id="voronoi-count-value">64</span>
+        </div>
+        <div class="controls" data-level="intermediate">
+            <label for="voronoi-metric">Metric</label>
+            <select id="voronoi-metric">
+                <option value="0">Euclidean</option>
+                <option value="1">Manhattan</option>
+                <option value="2">Chebyshev</option>
+            </select>
+            <label for="voronoi-view">View</label>
+            <select id="voronoi-view">
+                <option value="0">Cells</option>
+                <option value="1">Distance field</option>
+                <option value="2">Combined</option>
+            </select>
+            <span class="control" data-level="advanced"><label for="voronoi-jfa1">JFA+1</label>
+            <input type="checkbox" id="voronoi-jfa1"></span>
+            <button id="btn-voronoi-check" data-level="advanced">Exact check</button>
+        </div>
+        <div class="seed-buttons">
+            <span class="label">Layouts</span>
+            <button class="voronoi-layout" data-layout="random">Random</button>
+            <button class="voronoi-layout" data-layout="grid">Jittered grid</button>
+            <button class="voronoi-layout" data-layout="sunflower">Sunflower</button>
+            <button class="voronoi-layout" data-layout="clusters">Clusters</button>
+        </div>
+        <p class="hint"><strong>Interaction:</strong> click to add a seed · drag a seed to move it · right-click or shift-click to remove the nearest seed. Animate lets the seeds drift and recomputes the diagram every frame; Exact check counts the pixels where JFA differs from brute force.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Each colored cell is the area closest to one seed. Drag a seed and watch the borders move with it: every border lies exactly halfway between two neighboring seeds.</p>
+        <canvas id="canvas-voronoi" class="interactive" width="1024" height="768"></canvas>
+        <div id="output-voronoi" class="output"></div>
+    </section>
+
+    <section class="example" id="maze">
+        <h3><span class="num">18</span>Maze Generation &amp; Solving</h3>
+        <p>Mazes of up to 1023×767 cells are carved on the CPU, because the recursive backtracker, Kruskal's and Prim's algorithms each depend on every earlier step. A GPU then solves them with a breadth-first wavefront: one compute dispatch per distance level, one thread per cell. The flood is colored by distance, and the shortest path is traced back from the goal.</p>
+        <div class="controls">
+            <button id="btn-maze-solve" class="primary">▶ Solve</button>
+            <button id="btn-maze-pause">⏸ Pause</button>
+            <button id="btn-maze-clear">Clear solution</button>
+            <label for="maze-speed">Steps / frame</label>
+            <input type="range" id="maze-speed" min="0" max="9" step="1" value="4">
+            <span id="maze-speed-value">16</span>
+        </div>
+        <div class="controls">
+            <button id="btn-maze-generate">Generate</button>
+            <span class="control" data-level="intermediate"><label for="maze-algorithm">Algorithm</label>
+            <select id="maze-algorithm">
+                <option value="dfs">Recursive backtracker</option>
+                <option value="kruskal">Kruskal's</option>
+                <option value="prim">Prim's</option>
+            </select></span>
+            <label for="maze-size">Size</label>
+            <select id="maze-size">
+                <option value="small">63 × 47</option>
+                <option value="medium">255 × 191</option>
+                <option value="large">511 × 383</option>
+                <option value="huge">1023 × 767</option>
+            </select>
+            <span class="control" data-level="intermediate"><label for="maze-braid">Loops</label>
+            <input type="range" id="maze-braid" min="0" max="30" step="1" value="0">
+            <span id="maze-braid-value">0%</span></span>
+        </div>
+        <p class="hint"><strong>Interaction:</strong> click to move the start (green), shift-click or right-click to move the goal (red). Loops removes a share of the walls so there are several routes and BFS has to pick the shortest; Generate builds a new maze with the selected algorithm and size.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Press Solve: the flood spreads from the green start into every corridor at once, colored by how far it has come. When it reaches the red goal, the shortest path is drawn in yellow.</p>
+        <canvas id="canvas-maze" class="interactive" width="1022" height="766"></canvas>
+        <div id="output-maze" class="output"></div>
+    </section>
+
+    <h2 class="group-title">Advanced</h2>
+
+    <section class="example" id="cloth">
+        <h3><span class="num">19</span>Cloth Simulation</h3>
+        <p>A fabric of up to 128×128 particles held together by structural, shear and bend links, simulated with position-based dynamics: Verlet integration, then a constraint solver whose links are split into 12 independent color sets so each compute dispatch is race-free, then sphere and floor collisions with friction. Wind, pins, tearing and per-vertex normals all run on the GPU.</p>
+        <div class="controls">
+            <button id="btn-cloth-start" class="primary">▶ Start</button>
+            <button id="btn-cloth-pause">⏸ Pause</button>
+            <button id="btn-cloth-reset">Reset</button>
+            <span class="control" data-level="intermediate"><label for="cloth-grid">Grid</label>
+            <select id="cloth-grid">
+                <option value="32">32 × 32</option>
+                <option value="48">48 × 48</option>
+                <option value="64" selected>64 × 64</option>
+                <option value="96">96 × 96</option>
+                <option value="128">128 × 128</option>
+            </select></span>
+            <span class="control" data-level="advanced"><label for="cloth-iterations">Iterations</label>
+            <input type="range" id="cloth-iterations" min="1" max="30" step="1" value="8">
+            <span id="cloth-iterations-value">8</span></span>
+            <span class="control" data-level="intermediate"><label for="cloth-stiffness">Stiffness</label>
+            <input type="range" id="cloth-stiffness" min="0.05" max="1" step="0.05" value="1">
+            <span id="cloth-stiffness-value">1.00</span></span>
+        </div>
+        <div class="controls">
+            <label for="cloth-wind">Wind</label>
+            <input type="range" id="cloth-wind" min="0" max="20" step="0.5" value="0">
+            <span id="cloth-wind-value">0.0 m/s</span>
+            <span class="control" data-level="intermediate"><label for="cloth-gravity">Gravity</label>
+            <input type="range" id="cloth-gravity" min="0" max="20" step="0.1" value="9.8">
+            <span id="cloth-gravity-value">9.8 m/s²</span></span>
+            <label for="cloth-tear">Tearing</label>
+            <input type="checkbox" id="cloth-tear">
+            <span class="control" data-level="intermediate"><label for="cloth-tear-threshold">Tear at</label>
+            <input type="range" id="cloth-tear-threshold" min="1.1" max="4" step="0.05" value="1.8">
+            <span id="cloth-tear-threshold-value">1.80×</span></span>
+            <span class="control" data-level="advanced"><label for="cloth-wireframe">Wireframe</label>
+            <input type="checkbox" id="cloth-wireframe"></span>
+            <span class="control" data-level="advanced"><label for="cloth-particles">Particles</label>
+            <input type="checkbox" id="cloth-particles"></span>
+        </div>
+        <div class="seed-buttons">
+            <span class="label">Presets</span>
+            <button class="cloth-preset" data-preset="corners">Hang from two corners</button>
+            <button class="cloth-preset" data-preset="edge">Hang from top edge</button>
+            <button class="cloth-preset" data-preset="curtain">Curtain</button>
+            <button class="cloth-preset" data-preset="drape">Drop on sphere</button>
+            <button class="cloth-preset" data-preset="flag">Flag</button>
+        </div>
+        <p class="hint"><strong>Interaction:</strong> drag to orbit · right-drag to pan · wheel to zoom · shift-drag to grab the cloth and pull it. Turn on Tearing and pull hard to rip it; links break when stretched past the threshold. Presets and the grid size reset the cloth; Wind is set by each preset and can be changed.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Press Start: the cloth falls and folds as it hangs from two corners. Shift-drag to pull it, raise the Wind to make it flap, or turn on Tearing and pull hard to rip it.</p>
+        <canvas id="canvas-cloth" class="interactive" width="1024" height="768"></canvas>
+        <div id="output-cloth" class="output"></div>
+    </section>
+
+    <section class="example" id="path-tracer">
+        <h3><span class="num">20</span>Path Tracer</h3>
+        <p>A compute shader traces one Monte Carlo light path per pixel per frame through spheres, quads, boxes and planes with diffuse, metal, glass and emissive materials, and adds it to a running average. Light sampling with multiple importance sampling makes it converge faster; noise falls as more samples arrive, and the run stops on its own at the target sample count.</p>
+        <div class="controls">
+            <button id="btn-pt-start" class="primary">▶ Start</button>
+            <button id="btn-pt-reset">Reset accumulation</button>
+            <span class="control" data-level="advanced"><label for="pt-resolution">Resolution</label>
+            <select id="pt-resolution">
+                <option value="0">100% (800 × 600)</option>
+                <option value="1">75% (600 × 450)</option>
+                <option value="2">50% (400 × 300)</option>
+            </select></span>
+            <span class="control" data-level="intermediate"><label for="pt-target">Target spp</label>
+            <input type="range" id="pt-target" min="0" max="6" step="1" value="4">
+            <span id="pt-target-value">1024</span></span>
+            <span class="control" data-level="intermediate"><label for="pt-bounces">Max bounces</label>
+            <input type="range" id="pt-bounces" min="1" max="8" step="1" value="5">
+            <span id="pt-bounces-value">5</span></span>
+        </div>
+        <div class="controls">
+            <span class="control" data-level="advanced"><label for="pt-nee">Light sampling</label>
+            <input type="checkbox" id="pt-nee" checked></span>
+            <label for="pt-exposure">Exposure</label>
+            <input type="range" id="pt-exposure" min="-3" max="3" step="0.1" value="0">
+            <span id="pt-exposure-value">0.0 EV</span>
+            <span class="control" data-level="advanced"><label for="pt-tonemap">Tone map</label>
+            <select id="pt-tonemap">
+                <option value="0">ACES</option>
+                <option value="1">Reinhard</option>
+            </select></span>
+            <span class="control" data-level="advanced"><label for="pt-clamp">Firefly clamp</label>
+            <input type="range" id="pt-clamp" min="0" max="100" step="1" value="0">
+            <span id="pt-clamp-value">off</span></span>
+        </div>
+        <div class="controls" data-level="intermediate">
+            <label for="pt-fov">Field of view</label>
+            <input type="range" id="pt-fov" min="15" max="90" step="1" value="40">
+            <span id="pt-fov-value">40°</span>
+            <label for="pt-dof">Depth of field</label>
+            <input type="checkbox" id="pt-dof">
+            <label for="pt-aperture">Aperture</label>
+            <input type="range" id="pt-aperture" min="0.005" max="0.3" step="0.005" value="0.03">
+            <span id="pt-aperture-value">0.030</span>
+            <label for="pt-focus">Focus</label>
+            <input type="range" id="pt-focus" min="0.1" max="30" step="0.05" value="3.5">
+            <span id="pt-focus-value">3.50</span>
+        </div>
+        <div class="seed-buttons">
+            <span class="label">Scenes</span>
+            <button class="pt-scene" data-scene="cornell">Cornell box</button>
+            <button class="pt-scene" data-scene="spheres">Spheres</button>
+            <button class="pt-scene" data-scene="caustics">Caustics</button>
+            <button class="pt-scene" data-scene="materials">Materials</button>
+        </div>
+        <p class="hint"><strong>Interaction:</strong> drag to orbit · right-drag to pan · wheel to zoom · click to focus on the point under the cursor (with depth of field on). Every camera or setting change restarts the accumulation; exposure and tone mapping do not. Caustics take many samples: the bright speckles are light focused through glass, and the firefly clamp hides them at the cost of a slightly darker image.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Press Start: the picture begins grainy and turns smooth as more light paths are added. Look for soft shadows, and for red and green light bouncing off the side walls onto the white ones.</p>
+        <canvas id="canvas-pt" class="interactive" width="800" height="600"></canvas>
+        <div id="output-pt" class="output"></div>
+    </section>
+
+    <section class="example" id="mnist-train">
+        <h3><span class="num">21</span>MNIST: Train</h3>
+        <p>A small convolutional network (two 5×5 convolutions with ReLU and max-pooling, then a dense layer; 5,994 weights) learns handwritten digits from 10,000 MNIST images, entirely in compute shaders: batch assembly, forward pass, softmax cross-entropy, backpropagation through every layer and SGD with momentum. After each epoch it is tested on 2,000 images it has never seen.</p>
+        <div class="controls">
+            <button id="btn-mnist-train-start" class="primary">▶ Start</button>
+            <button id="btn-mnist-train-pause">⏸ Pause</button>
+            <button id="btn-mnist-train-reset">Reset</button>
+            <button id="btn-mnist-export" data-level="advanced">Export weights</button>
+            <button id="btn-mnist-use" data-level="intermediate">Use in Recognize</button>
+        </div>
+        <div class="controls">
+            <span class="control" data-level="intermediate"><label for="mnist-lr">Learning rate</label>
+            <input type="range" id="mnist-lr" min="0" max="7" step="1" value="5">
+            <span id="mnist-lr-value">0.04</span></span>
+            <span class="control" data-level="advanced"><label for="mnist-batch">Batch</label>
+            <select id="mnist-batch">
+                <option value="32">32</option>
+                <option value="64" selected>64</option>
+                <option value="128">128</option>
+            </select></span>
+            <label for="mnist-epochs">Epochs</label>
+            <input type="range" id="mnist-epochs" min="1" max="30" step="1" value="15">
+            <span id="mnist-epochs-value">15</span>
+            <span class="control" data-level="intermediate"><label for="mnist-speed">Batches / frame</label>
+            <input type="range" id="mnist-speed" min="1" max="16" step="1" value="4">
+            <span id="mnist-speed-value">4</span></span>
+            <span class="control" data-level="advanced"><label for="mnist-augment">Random shifts</label>
+            <input type="checkbox" id="mnist-augment" checked></span>
+        </div>
+        <p class="hint"><strong>Controls:</strong> Start loads the data (1.6 MB) on first use and trains; Pause keeps the weights, Reset re-initializes them with the next seed. The default settings and first seed repeat the CPU run that produced the cached weights of example 22. Learning rate, batch size and shifts apply from the next mini-batch. Export weights downloads a .bin in the same format as <code>data/mnist/weights.bin</code>; Use in Recognize hands the current weights to example 22. Hover the charts for values. MNIST data: CC BY-SA 3.0, see <code>data/mnist/LICENSE.md</code>.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Press Start and watch the loss chart fall and the accuracy chart rise as the network sees more digits. After each epoch it is tested on digits it has never seen.</p>
+        <canvas id="canvas-mnist-train" width="960" height="320"></canvas>
+        <p class="hint">First-layer filters (8 × 5×5, blue positive, orange negative, each scaled to its largest weight), drawn from the GPU weights buffer every frame:</p>
+        <canvas id="canvas-mnist-filters" width="460" height="61"></canvas>
+        <div id="output-mnist-train" class="output"></div>
+    </section>
+
+    <section class="example" id="mnist-recognize">
+        <h3><span class="num">22</span>MNIST: Recognize</h3>
+        <p>Draw a digit and the same network classifies it on the GPU, using weights trained on the CPU with the same algorithm and cached in the repository, or the weights you just trained in example 21. The drawing is preprocessed like MNIST (fit into 20×20, centered by its center of mass in 28×28); below are the input the network actually sees and the activation maps of both convolution layers.</p>
+        <div class="controls">
+            <button id="btn-mnist-clear" class="primary">Clear</button>
+            <button id="btn-mnist-random">Random test digit</button>
+            <button id="btn-mnist-cached" data-level="intermediate">Use cached weights</button>
+        </div>
+        <p class="hint"><strong>Interaction:</strong> draw with the mouse, a pen or a finger in the black square; the prediction updates while you draw and when you lift. Random test digit shows one of the 2,000 test images with its true label. MNIST data and the cached weights: CC BY-SA 3.0, see <code>data/mnist/LICENSE.md</code>.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Draw a digit in the black square and watch the bars: the highlighted one is the network's guess, and its length shows how sure it is. Try a sloppy 4 or 9 and see it hesitate.</p>
+        <div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start;">
+            <canvas id="canvas-mnist-draw" class="interactive" width="280" height="280"></canvas>
+            <div id="mnist-bars" style="flex: 1 1 260px;"></div>
+        </div>
+        <p class="hint">Network input (28×28) · conv1 ReLU maps (8 × 24×24) · conv2 ReLU maps (16 × 8×8), each map scaled to its own maximum:</p>
+        <canvas id="canvas-mnist-maps" width="570" height="232"></canvas>
+        <div id="output-mnist-recognize" class="output"></div>
+    </section>
+
+    <section class="example" id="nbody">
+        <h3><span class="num">23</span>N-Body Gravity (Barnes-Hut)</h3>
+        <p>Up to 262,144 self-gravitating stars integrated with leapfrog. Brute force sums all N² pairs with workgroup-shared tiles; Barnes-Hut rebuilds an octree-like tree on the GPU every step (bounding box, Morton codes, radix sort, Karras radix tree, bottom-up centers of mass with atomic counters) and walks it with a fixed-size stack, treating distant groups as single masses. The energy readout shows how much accuracy θ trades for speed.</p>
+        <div class="controls">
+            <button id="btn-nbody-start" class="primary">▶ Start</button>
+            <button id="btn-nbody-pause">⏸ Pause</button>
+            <button id="btn-nbody-reset">Reset</button>
+            <label for="nbody-count">Bodies</label>
+            <select id="nbody-count">
+                <option value="4096">4,096</option>
+                <option value="16384" selected>16,384</option>
+                <option value="32768">32,768</option>
+                <option value="65536">65,536</option>
+                <option value="131072">131,072</option>
+                <option value="262144">262,144</option>
+            </select>
+            <label for="nbody-mode">Mode</label>
+            <select id="nbody-mode">
+                <option value="bh" selected>Barnes-Hut</option>
+                <option value="brute">Brute force (≤ 32,768)</option>
+            </select>
+            <span class="control" data-level="advanced"><label for="nbody-color">Color</label>
+            <select id="nbody-color">
+                <option value="speed" selected>By speed</option>
+                <option value="origin">By origin</option>
+            </select></span>
+            <span class="control" data-level="advanced"><label for="nbody-trails">Trails</label>
+            <input type="checkbox" id="nbody-trails"></span>
+        </div>
+        <div class="controls">
+            <label for="nbody-theta">θ</label>
+            <input type="range" id="nbody-theta" min="0.3" max="1" step="0.05" value="0.5">
+            <span id="nbody-theta-value">0.50</span>
+            <span class="control" data-level="intermediate"><label for="nbody-softening">Softening</label>
+            <input type="range" id="nbody-softening" min="0.005" max="0.2" step="0.005" value="0.05">
+            <span id="nbody-softening-value">0.050</span></span>
+            <span class="control" data-level="intermediate"><label for="nbody-dt">Time step</label>
+            <input type="range" id="nbody-dt" min="0.001" max="0.02" step="0.001" value="0.01">
+            <span id="nbody-dt-value">0.010</span></span>
+            <label for="nbody-speed">Speed</label>
+            <input type="range" id="nbody-speed" min="1" max="4" step="1" value="2">
+            <span id="nbody-speed-value">2×</span>
+        </div>
+        <div class="seed-buttons">
+            <span class="label">Presets</span>
+            <button class="nbody-preset" data-preset="spiral">Spiral galaxy</button>
+            <button class="nbody-preset" data-preset="collision">Galaxy collision</button>
+            <button class="nbody-preset" data-preset="plummer">Plummer sphere</button>
+            <button class="nbody-preset" data-preset="collapse">Cold collapse</button>
+        </div>
+        <p class="hint"><strong>Interaction:</strong> drag to orbit · right-drag to pan · wheel to zoom. θ is the Barnes-Hut opening angle (smaller is more accurate and slower), softening ε smooths close encounters, Speed is leapfrog steps per frame. Changing θ, ε or the mode restarts the energy baseline; presets and the body count reset the simulation. Brute force is limited to 32,768 bodies.</p>
+        <p class="look-for" data-levels="beginner" hidden><strong>What to look for:</strong> Pick Galaxy collision and press Start: the two galaxies pull on each other, fling out streams of stars and swirl together. Blue stars are slow, white and gold ones faster, and orange-red ones the fastest.</p>
+        <p class="look-for" data-levels="intermediate" hidden><strong>What to look for:</strong> Watch the energy drift in the readout below the picture: it should stay small. Raise θ and each step gets faster but the drift grows; a bigger time step makes it grow too.</p>
+        <canvas id="canvas-nbody" class="interactive" width="1024" height="768"></canvas>
+        <div id="output-nbody" class="output"></div>
+    </section>
+
+    <section class="example" id="convolution-reverb">
+        <h3><span class="num">24</span>Convolution Reverb</h3>
+        <p>A live stereo signal convolved on the GPU with an impulse response of up to 6 seconds: uniformly partitioned overlap-save FFT convolution, with the input spectra kept in a frequency-domain delay line and all partitions multiply-accumulated in one dispatch per block. Impulse responses are generated procedurally (or upload your own WAV). An A/B switch compares the result with the browser's ConvolverNode.</p>
+        <div class="controls">
+            <button id="btn-reverb-start" class="primary">▶ Start</button>
+            <button id="btn-reverb-stop">Stop</button>
+            <button id="btn-reverb-synth">Synth demo</button>
+            <button id="btn-reverb-mic">Microphone</button>
+            <button id="btn-reverb-file">Audio file…</button>
+            <input type="file" id="reverb-file" accept="audio/*" hidden>
+            <button id="btn-reverb-bypass">Bypass: off</button>
+            <button id="btn-reverb-ab" data-level="advanced">A/B: GPU</button>
+        </div>
+        <div class="controls">
+            <label for="reverb-decay">Decay (RT60)</label>
+            <input type="range" id="reverb-decay" min="0.2" max="5" step="0.1" value="2.2">
+            <span id="reverb-decay-value">2.2 s</span>
+            <span class="control" data-level="intermediate"><label for="reverb-predelay">Pre-delay</label>
+            <input type="range" id="reverb-predelay" min="0" max="100" step="1" value="22">
+            <span id="reverb-predelay-value">22 ms</span></span>
+            <label for="reverb-mix">Mix</label>
+            <input type="range" id="reverb-mix" min="0" max="100" step="1" value="35">
+            <span id="reverb-mix-value">35% wet</span>
+            <label for="reverb-gain">Output</label>
+            <input type="range" id="reverb-gain" min="0" max="0.5" step="0.01" value="0.3">
+            <span id="reverb-gain-value">-10.5 dB</span>
+            <span class="control" data-level="advanced"><label for="reverb-block">Block</label>
+            <select id="reverb-block">
+                <option value="1024" selected>1024</option>
+                <option value="2048">2048</option>
+            </select></span>
+            <span class="control" data-level="advanced"><label for="reverb-depth">GPU slack</label>
+            <select id="reverb-depth">
+                <option value="1">1 block</option>
+                <option value="2" selected>2 blocks</option>
+                <option value="3">3 blocks</option>
+                <option value="5">5 blocks</option>
+            </select></span>
+        </div>
+        <div class="seed-buttons">
+            <span class="label">Space</span>
+            <button class="reverb-space" data-space="room">Small room</button>
+            <button class="reverb-space" data-space="hall">Concert hall</button>
+            <button class="reverb-space" data-space="cathedral">Cathedral</button>
+            <button class="reverb-space" data-space="plate">Plate</button>
+            <button class="reverb-space" data-space="reverse">Reverse</button>
+            <button id="btn-reverb-ir">Load IR…</button>
+            <input type="file" id="reverb-ir-file" accept="audio/*,.wav" hidden>
+        </div>
+        <p class="hint"><strong>Audio:</strong> nothing plays until you press Start or a source; the output is capped at 0.5 with a limiter and soft clip. Use headphones with the microphone (speakers feed back into a reverb). Latency is one block for the partition plus the GPU slack; the dry signal and the ConvolverNode are delayed by the same amount, so A/B compares like with like. <strong>Canvas:</strong> top left the IR waveform (left channel above, right below), bottom left its spectrogram (50 Hz-16 kHz, 0 to -90 dB) with the Schroeder energy decay (white), the -60 dB line and the measured RT60 (green); top right the latest input block (blue) and GPU wet block (orange); bottom right peak meters for input L/R, wet L/R and the final output (-60 to 0 dBFS).</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Press Start and listen: each sound keeps ringing after it stops, like in a big room. Pick Cathedral for a long tail or Small room for a short one, and press Bypass to hear the dry sound.</p>
+        <canvas id="canvas-reverb" width="1024" height="512"></canvas>
+        <div id="output-reverb" class="output"></div>
+    </section>
+
+    <h2 class="group-title">WebAssembly</h2>
+
+
+    <section class="example" id="wasm-mandelbrot">
+        <h3><span class="num">25</span>WASM Integration: Mandelbrot Set</h3>
+        <p>Rust compiled to WebAssembly configures the view and colors the result; a WebGPU compute shader does the iteration.</p>
+        <p class="look-for" data-levels="beginner intermediate" hidden><strong>What to look for:</strong> Press Run: the black shape is the Mandelbrot set. Look at its fuzzy edge, where the colors run from red through yellow, green and blue to purple the closer a point is to the set.</p>
+        <div class="stage">
+            <canvas id="canvas-mandelbrot" width="800" height="600"></canvas>
+            <div class="run-overlay"><button id="btn-wasm-mandelbrot" class="primary">▶ Run WASM + WebGPU</button></div>
+        </div>
+        <div id="output-wasm-mandelbrot" class="output"></div>
+    </section>
+    </main>
+
+    <footer>
+        Source, issues and roadmap on <a href="https://github.com/scttfrdmn/webgpu-compute-exploration">GitHub</a> · MIT License · © 2025-2026 Scott Friedman
+    </footer>
+
+    <script type="module" src="./js/main.js"></script>
+</body>
+</html>
