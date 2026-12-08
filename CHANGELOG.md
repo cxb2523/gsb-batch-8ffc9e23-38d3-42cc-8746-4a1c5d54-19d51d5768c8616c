@@ -33,6 +33,18 @@ All notable changes to this project are documented here. The format follows
 - README (#109): opens with what the project is and where to start (reference investigations, learning paths
   per level, validation results), then the visitor levels; the 25-example catalog is a compact table.
 
+### Fixed
+- Path tracer continuous-operation consistency: raising the target sample count after automatic convergence now
+  resumes accumulating the existing sum (the slider previously only repainted the stale converged image), and
+  lowering the target below the current count cancels the pending rAF and stops submitting new traces
+  immediately; a user pause is respected. Ray statistics are tagged with the render resolution that produced
+  them and re-measured after every scene/resolution reset, so the ray total and rays-per-pixel can never mix
+  rounds, and the stats block repaints when the asynchronous ray readback lands. The animation loop tracks its
+  rAF id, accounts for a rejected `onSubmittedWorkDone` after device loss, and the page's device-lost handler
+  now calls each live example's `handleDeviceLost()` — the path tracer stops its loop and destroys its buffers,
+  timer and listeners exactly once. `destroy()` is idempotent. Adds `test/path-tracer-state.test.mjs` for the
+  target state machine and device-loss teardown.
+
 ## [0.8.0] - 2026-11-05
 
 ### Added

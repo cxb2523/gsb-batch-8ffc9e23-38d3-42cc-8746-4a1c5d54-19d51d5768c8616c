@@ -261,6 +261,17 @@ function handleDeviceLost(info) {
     document.querySelectorAll('.example button:not(.tab), .example input, .example select')
         .forEach(control => control.disabled = true);
 
+    // Each interactive example owns its rAF chain and GPU buffers. On device loss, ask every
+    // resolved instance to stop submitting work and destroy its resources exactly once (the path
+    // tracer's handleDeviceLost is the state-machine/teardown entry point).
+    for (const instance of resolvedInstances.values()) {
+        try {
+            instance?.handleDeviceLost?.();
+        } catch (error) {
+            console.error('Device-loss cleanup failed for an example:', error);
+        }
+    }
+
     if (!document.getElementById('btn-reload')) {
         const reload = document.createElement('button');
         reload.id = 'btn-reload';

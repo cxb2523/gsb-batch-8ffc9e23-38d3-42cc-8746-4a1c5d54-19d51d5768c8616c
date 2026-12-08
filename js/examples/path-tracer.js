@@ -976,10 +976,17 @@ class PathTracer {
         this.framesSinceSample = 0;
         this.lastSampleTime = 0;
         this.raysLastFrame = 0;      // from the ray counter readback
+        this.raysSize = null;        // { w, h } the raysLastFrame measurement was taken at
         this.readbackBusy = false;
         this.readbackWanted = false;
         this.accumStart = performance.now();
         this.accumTime = 0;
+        // Why the loop is currently idle: 'idle' (never started) | 'paused' (user) |
+        // 'converged' (auto-stopped at the target) | 'lost' (device gone). The target slider
+        // only auto-resumes from 'converged'; a user pause or the initial idle state is respected.
+        this.idleReason = 'idle';
+        this.deviceLost = false;
+        this.rafId = 0;              // id of the pending animate() rAF callback
 
         this.params = new ArrayBuffer(PARAMS_SIZE);
         this.paramsF32 = new Float32Array(this.params);
@@ -1196,6 +1203,10 @@ class PathTracer {
         this.sampleCount = 0;   // the next dispatch overwrites instead of adding
         this.accumStart = performance.now();
         this.accumTime = 0;
+        // The next frame belongs to a fresh scene/resolution round: ask for its ray counter so
+        // the statistics cannot keep reporting the previous resolution's ray total.
+        this.readbackWanted = true;
+        this.raysSize = null;
     }
 
     // While paused, coalesce changes into one sample + display per animation frame
@@ -1283,7 +1294,7 @@ class PathTracer {
 
     // One sample per pixel (one dispatch), then display
     frame() {
-        if (this.converged) return;
+        if (this.converged || this.destroyed || this.deviceLost) return;
         this.writeParams();
         this.writeDisplay();
 
@@ -1307,15 +1318,31 @@ class PathTracer {
         this.accumTime = performance.now() - this.accumStart;
 
         this.inFlight++;
-        this.device.queue.onSubmittedWorkDone().then(() => { this.inFlight--; });
+        // A rejected done promise (device lost) must not leave the throttle permanently saturated.
+        this.device.queue.onSubmittedWorkDone().then(
+            () => { this.inFlight = Math.max(0, this.inFlight - 1); },
+            () => { this.inFlight = 0; }
+        );
 
         if (readback) {
             this.readbackBusy = true;
             this.readbackWanted = false;
+            // Tag the measurement with the resolution that produced it, so stats can never divide
+            // an old-resolution ray total by the current pixel count.
+            const raysW = this.renderWidth;
+            const raysH = this.renderHeight;
             this.readbackBuffer.mapAsync(GPUMapMode.READ).then(() => {
-                this.raysLastFrame = new Uint32Array(this.readbackBuffer.getMappedRange())[0];
-                this.readbackBuffer.unmap();
+                try {
+                    this.raysLastFrame = new Uint32Array(this.readbackBuffer.getMappedRange())[0];
+                    this.raysSize = { w: raysW, h: raysH };
+                    this.readbackBuffer.unmap();
+                } catch {
+                    // The buffer (or device) was torn down while mapping; nothing to publish.
+                }
                 this.readbackBusy = false;
+                // The ray count lands one frame after the stats render; republish so the output
+                // block always shows rays for the current scene/resolution.
+                if (!this.destroyed && this.onStats) this.onStats();
             }).catch(() => { this.readbackBusy = false; });
         }
     }
@@ -1374,8 +1401,10 @@ class PathTracer {
     }
 
     start() {
-        if (this.running) return;
+        if (this.running || this.destroyed) return;
         this.running = true;
+        this.deviceLost = false;
+        this.idleReason = 'running';
         this.framesSinceSample = 0;
         this.lastSampleTime = performance.now();
         this.readbackWanted = true;
@@ -1385,24 +1414,92 @@ class PathTracer {
     pause() {
         this.running = false;
         this.fps = 0;
+        if (this.idleReason === 'running') this.idleReason = 'paused';
+        if (this.rafId) {
+            cancelAnimationFrame(this.rafId);
+            this.rafId = 0;
+        }
+    }
+
+    // Stop because the target was reached (or lowered below the current count). Unlike pause(),
+    // this is the automatic convergence idle state, which the target slider may resume from.
+    stopAtTarget() {
+        this.running = false;
+        this.fps = 0;
+        this.idleReason = 'converged';
+        if (this.rafId) {
+            cancelAnimationFrame(this.rafId);
+            this.rafId = 0;
+        }
+        if (this.onStateChange) this.onStateChange();
+        if (this.onStats) this.onStats();
+    }
+
+    // Target-spp slider transition (the only control that changes how many samples are wanted
+    // without touching the accumulated sum). Returns the action taken for tests/telemetry.
+    setTargetIndex(index) {
+        const parsed = Number.isInteger(index) ? index : parseInt(index, 10);
+        const i = Math.min(Math.max(Number.isNaN(parsed) ? this.targetIndex : parsed, 0), TARGET_SPP.length - 1);
+        this.targetIndex = i;
+        if (this.destroyed || this.deviceLost) return 'lost';
+
+        if (this.sampleCount < this.targetSpp) {
+            // Raising the target after an automatic convergence continues the existing sum:
+            // no reset, no duplicate samples. A user pause (and the never-started idle state)
+            // is left for the Start button / the user's own resume.
+            if (!this.running && this.idleReason === 'converged') {
+                this.start();
+                return 'start';
+            }
+            return this.running ? 'running' : 'idle';
+        }
+        // The new target is already met (lowered): stop now and cancel the pending rAF so no
+        // further trace dispatch is submitted. In-flight frames already queued on the GPU finish
+        // their one sample each; nothing new is queued.
+        if (this.running) {
+            this.stopAtTarget();
+            return 'stop';
+        }
+        return 'idle';
+    }
+
+    // Device-loss entry point wired from js/main.js (the shared device's `lost` promise).
+    // Stops every loop and releases the GPU objects; the page shows a Reload button.
+    handleDeviceLost() {
+        if (this.destroyed) return;
+        this.running = false;
+        this.deviceLost = true;
+        this.idleReason = 'lost';
+        if (this.rafId) {
+            cancelAnimationFrame(this.rafId);
+            this.rafId = 0;
+        }
+        this.destroy();
+        if (this.onStateChange) this.onStateChange();
+        if (this.onStats) this.onStats();
     }
 
     animate() {
+        this.rafId = 0;   // the callback currently executing is no longer the pending one
         if (!this.running || this.destroyed) return;
 
         if (this.converged) {
-            // Target reached: stop so the GPU idles
-            this.running = false;
-            this.fps = 0;
-            if (this.onStateChange) this.onStateChange();
-            if (this.onStats) this.onStats();
+            // Target reached: stop so the GPU idles and the button shows Converged.
+            this.stopAtTarget();
             return;
         }
 
         // Never queue more than MAX_IN_FLIGHT frames of path tracing on the GPU
         if (this.inFlight < MAX_IN_FLIGHT) {
-            this.frame();
-            this.framesSinceSample++;
+            try {
+                this.frame();
+                this.framesSinceSample++;
+            } catch (err) {
+                // A failed/lost device must not throw out of every rAF forever or keep submitting.
+                console.error('[PathTracer] frame submission failed; stopping:', err);
+                this.handleDeviceLost();
+                return;
+            }
         }
 
         const now = performance.now();
@@ -1414,13 +1511,18 @@ class PathTracer {
             if (this.onStats) this.onStats();
         }
 
-        requestAnimationFrame(() => this.animate());
+        this.rafId = requestAnimationFrame(() => this.animate());
     }
 
     destroy() {
+        if (this.destroyed) return;
         this.running = false;
         this.destroyed = true;
-        this.gpuTimer.destroy();
+        if (this.rafId) {
+            cancelAnimationFrame(this.rafId);
+            this.rafId = 0;
+        }
+        this.gpuTimer?.destroy();
         if (this.canvas) {
             this.canvas.removeEventListener('mousedown', this.onMouseDown);
             window.removeEventListener('mousemove', this.onMouseMove);
@@ -1428,12 +1530,12 @@ class PathTracer {
             this.canvas.removeEventListener('wheel', this.onWheel);
             this.canvas.removeEventListener('contextmenu', this.onContextMenu);
         }
-        this.accumBuffer.destroy();
-        this.primBuffer.destroy();
-        this.paramsBuffer.destroy();
-        this.displayBuffer.destroy();
-        this.counterBuffer.destroy();
-        this.readbackBuffer.destroy();
+        this.accumBuffer?.destroy();
+        this.primBuffer?.destroy();
+        this.paramsBuffer?.destroy();
+        this.displayBuffer?.destroy();
+        this.counterBuffer?.destroy();
+        this.readbackBuffer?.destroy();
     }
 }
 
@@ -1514,8 +1616,9 @@ export async function initPathTracer(gpuDevice) {
             if (resets) {
                 tracer.changed();
             } else if (s.id === 'target') {
-                // A higher target lets a converged image continue; a lower one stops sooner
-                if (!tracer.running) tracer.requestPresent();
+                // Raise after convergence -> continue accumulating; lower below the count -> stop now;
+                // a user pause / the initial idle state is respected.
+                tracer.setTargetIndex(v);
             } else {
                 tracer.requestPresent();
             }
@@ -1563,14 +1666,24 @@ export async function initPathTracer(gpuDevice) {
     function updateOutput() {
         const pixels = tracer.renderWidth * tracer.renderHeight;
         const raysPerFrame = tracer.raysLastFrame;
-        const raysPerSecond = tracer.running ? raysPerFrame * tracer.fps : 0;
+        // Only trust the ray total when it was measured at the currently selected resolution;
+        // after a switch it is re-measured by the next fresh frame (resetAccumulation asks for it).
+        const raysTagged = !!tracer.raysSize
+            && tracer.raysSize.w === tracer.renderWidth && tracer.raysSize.h === tracer.renderHeight;
+        const raysCurrent = raysTagged ? raysPerFrame : 0;
+        const raysPerSecond = tracer.running && raysCurrent ? raysCurrent * tracer.fps : 0;
         const seconds = tracer.accumTime / 1000;
         // One sample per pixel = one trace dispatch, so trace GPU ms is the GPU cost of a sample
         const traceMs = tracer.gpuTimer.ms('trace');
         const gpuLine = tracer.gpuTimer.supported
             ? `GPU: ${formatMs(traceMs)} ms per sample (trace) · ${formatMs(tracer.gpuTimer.ms('display'))} ms display`
             : GPU_TIME_UNAVAILABLE;
-        const gpuRays = traceMs > 0 && raysPerFrame ? `${(raysPerFrame / traceMs / 1000).toFixed(0)} Mrays/s` : '—';
+        const gpuRays = traceMs > 0 && raysCurrent ? `${(raysCurrent / traceMs / 1000).toFixed(0)} Mrays/s` : '—';
+        const rayReadout = raysCurrent
+            ? `${raysPerFrame.toLocaleString()} (${(raysPerFrame / pixels).toFixed(2)} per pixel)`
+            : raysPerFrame
+                ? `${raysPerFrame.toLocaleString()} (previous ${tracer.raysSize?.w}×${tracer.raysSize?.h}; re-measuring ${tracer.renderWidth}×${tracer.renderHeight}…)`
+                : '—';
         const status = tracer.running ? '<span class="success">Accumulating</span>'
             : tracer.converged ? `<span class="success">Converged at ${tracer.targetSpp} spp</span> (GPU idle)`
             : '<span class="info">Paused</span>';
@@ -1589,7 +1702,7 @@ export async function initPathTracer(gpuDevice) {
 <span class="info">Denoise-free progress:</span>
 • Samples per pixel: ${tracer.sampleCount.toLocaleString()} / ${tracer.targetSpp.toLocaleString()}
 • Frame rate: ${tracer.running ? tracer.fps.toFixed(0) : 0} FPS (1 sample per pixel per frame)
-• Rays in the last measured frame: ${raysPerFrame ? raysPerFrame.toLocaleString() + ` (${(raysPerFrame / pixels).toFixed(2)} per pixel)` : '—'}
+• Rays in the last measured frame: ${rayReadout}
 • Rays per second: ${raysPerSecond ? (raysPerSecond / 1e6).toFixed(0) + ' million' : '—'} (rays per frame × FPS)
 • ${gpuLine}${tracer.running && tracer.fps > 0 ? ` · wall: ${formatMs(1000 / tracer.fps)} ms/frame` : ''}
 ${tracer.gpuTimer.supported ? `• Rays per second of GPU trace time: ${gpuRays}
