@@ -248,6 +248,10 @@ export class Renderer {
   }
 
   release(g: GpuSource) {
+    // The per-source bind groups reference the buffers below. GPUBindGroup has no destroy(); it is
+    // reclaimed by JS GC once unreferenced. Drop the reference so a released section's three bind
+    // groups cannot keep the (now destroyed) buffers alive across repeated section switches.
+    g.bgs = undefined;
     if (isQ(g)) {
       this.free('q_hdr', g.hdr); this.free('q_data', g.data);
       if (g.p16) this.free('q_p16', g.p16);
@@ -414,6 +418,20 @@ export class Renderer {
     return t;
   }
 
+  /**
+   * Release the per-eye float targets and occlusion uniforms when an immersive session ends. Without this,
+   * repeatedly entering/exiting the headset leaks two eye textures (and the per-eye occ uniforms) per
+   * session, since nothing else reclaims them. The always-off occ group (slot -1, this.occOff) is a
+   * constructor-time constant and is deliberately kept. Re-entering simply allocates fresh targets/slots.
+   */
+  releaseXR(): void {
+    for (const t of this.xrTargets) t?.destroy();
+    this.xrTargets = [];
+    for (const s of this.occSlots) this.free('occU', s.buf);   // eye slots only; occOff is not in this array
+    this.occSlots = [];
+    this.sortSrc = null;
+  }
+
   private occGroup(buf: GPUBuffer, tex: GPUTexture | null, kind: 'float' | 'uint', desc?: GPUTextureViewDescriptor): GPUBindGroup {
     return this.device.createBindGroup({ layout: this.occLayout, entries: [
       { binding: 0, resource: { buffer: buf } },
@@ -544,8 +562,7 @@ export class Renderer {
         }
         dev.queue.writeBuffer(this.diffU!, 0, new Float32Array([df.ox, df.oy, df.dw, df.dh, df.tex.width, df.tex.height, df.gain, 0]));
         bp.setPipeline(this.diffPipe);
-        bp.setBindGroup(0, dev.createBindGroup({ layout: this.diffPipe.getBindGroupLayout(0), entries: [
-          { binding: 0, resource: this.viewOf(target) }, { binding: 1, resource: df.tex.createView() }, { binding: 2, resource: { buffer: this.diffU! } }] }));
+        bp.setBindGroup(0, this.diffBindGroup(target, df.tex));
       } else {
         bp.setPipeline(this.blitPipe);
         bp.setBindGroup(0, this.blitBindGroup(this.blitPipe, target, this.bgU));
@@ -593,6 +610,24 @@ export class Renderer {
     if (uni) entries.push({ binding: 1, resource: { buffer: uni } });
     const bg = this.device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries });
     this.blitBGs.set(src, { pipe, bg });
+    return bg;
+  }
+
+  /**
+   * Difference-view bind group, cached per (render target, reference texture). The render target is a
+   * stable renderer member and the GT texture is reused until its size changes, so a cache keyed on the
+   * reference texture removes the per-frame bind-group allocation the diff view used to leak. Entries are
+   * held weakly, so a destroyed GT texture drops its bind group automatically.
+   */
+  private diffBGs = new WeakMap<GPUTexture, { target: GPUTexture; bg: GPUBindGroup }>();
+  private diffBindGroup(target: GPUTexture, refTex: GPUTexture): GPUBindGroup {
+    const hit = this.diffBGs.get(refTex);
+    if (hit && hit.target === target) return hit.bg;
+    const bg = this.device.createBindGroup({ layout: this.diffPipe!.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: this.viewOf(target) },
+      { binding: 1, resource: this.viewOf(refTex) },
+      { binding: 2, resource: { buffer: this.diffU! } }] });
+    this.diffBGs.set(refTex, { target, bg });
     return bg;
   }
 

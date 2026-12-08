@@ -8,6 +8,7 @@ import { evalSplat, type PackedSection } from './pack.ts';
 import { evalSplq, parseSplq, type SplqFrame } from './splq.ts';
 import { camKey, fitRect, orbitCam, snapCam, type Orbit, type TestCam, type View } from './camera.ts';
 import { localizeDom, tr } from './i18n.ts';
+import { isUploading, sectionsToEvict } from './streaming.ts';
 
 // ---------------------------------------------------------------- manifest
 // pane kind 'falt' = Faltwerk sections; 'csgs' = the same, as written by manifests before (alias)
@@ -213,8 +214,15 @@ class FaltPane extends SplatPane {
       this.renderer.pump(g, Infinity);
       this.gpu.set(i, g);
     }
-    // GPU: current + next section only
-    for (const [k, v] of [...this.gpu]) if (k !== i && k !== i + 1) { this.renderer.release(v); this.gpu.delete(k); }
+    // GPU: keep the current section and one on each side so a backward/forward timeline step never frees
+    // the section the very next frame needs. A section still streaming up (pending writes) is deferred one
+    // frame rather than destroyed under an in-flight writeBuffer. (lookahead 1 => window [i-1, i+2].)
+    for (const k of sectionsToEvict(this.gpu.keys(), i, 1)) {
+      const v = this.gpu.get(k)!;
+      if (isUploading(v.pending)) continue;
+      this.renderer.release(v);
+      this.gpu.delete(k);
+    }
     const s = this.sections[i];
     return { g, t: Math.min(Math.max(tt, s.g0), s.g0 + s.nframes - 1e-4) };
   }

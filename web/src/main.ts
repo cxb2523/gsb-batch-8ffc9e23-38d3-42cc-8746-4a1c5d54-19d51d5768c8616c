@@ -4,6 +4,7 @@ import { evalSplat, type PackedSection } from './pack.ts';
 import { ImmersiveAR, place, type Placement } from './xr.ts';
 import { captureRoom, describeGrade, estimateGrade, imageStats, type ImageStats } from './recolor.ts';
 import { localizeDom, tr } from './i18n.ts';
+import { forwardSeekTarget, isUploading, locateFrame, sectionsToEvict } from './streaming.ts';
 
 interface SceneSection { url: string; g0: number; nframes: number }
 interface TestCam { name: string; R: number[][]; t: number[]; fx: number; fy: number; cx: number; cy: number; w: number; h: number }
@@ -260,21 +261,25 @@ async function main() {
   };
   // playback position -> (seq, frame time within the stream)
   const locate = (playFrames: number) => {
-    const loop = Math.floor(playFrames / total);
-    let f = playFrames - loop * total;
-    for (let i = 0; i < nsec; i++) {
-      const s = scene.sections[i];
-      if (f < s.nframes || i === nsec - 1) return { seq: loop * nsec + i, t: s.g0 + Math.min(f, s.nframes - 1e-4) };
-      f -= s.nframes;
-    }
-    throw new Error('unreachable');
+    const { loop, index, t } = locateFrame(playFrames, scene.sections, total);
+    return { seq: loop * nsec + index, t };
   };
   const housekeeping = (seq: number) => {
     curSeq = seq;
     for (let s = seq; s <= seq + LOOKAHEAD; s++) request(s);       // current + 2 sections look-ahead (decode)
     ensureGpu(seq + 1, false);                                      // GPU: current + next
-    for (const [k, g] of gpu) if (k < seq) { if (!isResident(k, g)) renderer.release(g); gpu.delete(k); }
-    for (const k of decoded.keys()) if (k < seq) decoded.delete(k);
+    // Keep only the sections that can be drawn now or reached by the look-ahead on EITHER side. A backward
+    // seek lands on a smaller seq, so releasing every k < seq (the old rule) would free the section the seek
+    // is about to show; the window [seq-1, seq+LOOKAHEAD+1] covers both directions while staying bounded.
+    for (const k of sectionsToEvict(gpu.keys(), seq, LOOKAHEAD)) {
+      const g = gpu.get(k)!;
+      // A section still streaming up owns buffers with pending queue writes; destroying them now makes the
+      // next writeBuffer target a destroyed buffer (validation error). Defer its reclamation by one frame.
+      if (isUploading(g.pending)) continue;
+      if (!isResident(k, g)) renderer.release(g);
+      gpu.delete(k);
+    }
+    for (const k of decoded.keys()) if (k < seq - 1 || k > seq + LOOKAHEAD + 1) decoded.delete(k);
   };
 
   // ------------------------------------------------------------ render loop
@@ -282,6 +287,9 @@ async function main() {
   let playing = !Q.has('pause') && fixedT === null;
   let playFrames = fixedT ?? 0;
   let lastNow = 0, stalls = 0, frames = 0, firstFrameDone = false, inflight = 0, gpuBound = 0;
+  // The section of the last frame actually submitted. Used to guarantee the canvas never shows a frame from
+  // a different section than the current time, and to detect (not silently swallow) a not-ready section.
+  let lastDrawnSeq = -1;
   let az = Number(Q.get('az') ?? 0) * Math.PI / 180, elev = (scene.orbit.elev_deg * Math.PI) / 180, distScale = Number(Q.get('zoom') ?? 1);
   const fpsWin: number[] = [];
   const testIdx = Q.has('testcam') ? Number(Q.get('testcam')) : -1;
@@ -311,12 +319,17 @@ async function main() {
     lastNow = now;
     let { seq, t } = locate(playFrames);
     housekeeping(seq);
+    // ensureGpu returns null while the section is still streaming up. We then do NOT submit: the previous
+    // complete frame stays on the canvas (no half-uploaded/blank frame), and the next rAF retries the SAME
+    // seq. The moment it is ready we draw exactly that section — never a stale one, because every submitted
+    // frame below uses the (seq, t) located from the current playFrames.
     const g = ensureGpu(seq);
     if (g && inflight >= 2) {
       gpuBound++;                                   // GPU still busy with 2 frames: skip this display frame
       if (playing) playFrames += dt * scene.fps;
     } else if (g) {
       renderer.frame(g, t, currentCam(), outTexture(), { timing: true, readVisible: frames % 10 === 0 });
+      lastDrawnSeq = seq;
       inflight++;
       device.queue.onSubmittedWorkDone().then(() => { inflight--; });
       frames++;
@@ -327,7 +340,10 @@ async function main() {
       }
       if (playing) playFrames += dt * scene.fps;
     } else if (playing) {
+      // Section not ready: hold the last COMPLETE frame rather than advancing past content we cannot show.
+      // playFrames still advances so playback resumes in sync once the upload finishes.
       stalls++;
+      if (playing) playFrames += dt * scene.fps;
     }
     markFps(now);
     hud = () => { overlay.textContent = statusText(seq, t, g ? g.ps.n : 0); };
@@ -429,6 +445,7 @@ async function main() {
         if (eyes.length) {
           if (hudOn) renderer.setHud(fpsWin.length, g.ps.n / 1000, Math.round(eyes[0].viewport.height * 0.03));
           renderer.frameEyes(g, t, eyes);
+          lastDrawnSeq = seq;
           inflight++;
           device.queue.onSubmittedWorkDone().then(() => { inflight--; });
           frames++;
@@ -443,7 +460,10 @@ async function main() {
       }
       if (playing) playFrames += dt * scene.fps;
     } else if (playing) {
+      // Section not ready (or no pose yet): keep the last complete eye frame, advance the clock so the
+      // same seq is retried next XR rAF instead of leaving a stale section on screen after a seek.
       stalls++;
+      playFrames += dt * scene.fps;
     }
     markFps(time);
     hud = () => { overlay.textContent = statusText(seq, t, g ? g.ps.n : 0); };
@@ -485,6 +505,7 @@ async function main() {
             rafOn = true;
             lastNow = 0;
             renderer.setGrade(null);
+            renderer.releaseXR();                          // free eye targets + occ uniforms from the session
             xrButton.textContent = 'MR';
             requestAnimationFrame(tick);
           });
@@ -520,16 +541,15 @@ async function main() {
     config: { quest: QUEST, lookahead: LOOKAHEAD, resident_mib: residentMiB, xrscale: xrLayerScale, xrrs: xrRenderScale, sortevery: renderer.sortEvery, xr: xrOpts, hud: hudOn },
     /** P40: the XR eye blit with the in-headset readout, rendered offscreen (no XR session needed) */
     xrBlitCheck: (w: number, h: number, fps: number, k: number) => renderer.debugXrBlit(w, h, fps, k, Math.round(h * 0.03)),
-    state: () => ({ frames, stalls, playFrames, visible: renderer.lastVisible, gpu_bytes: renderer.gpuBytes(), gpu_bytes_peak: renderer.peakBytes,
+    state: () => ({ frames, stalls, playFrames, cur_seq: curSeq, last_drawn_seq: lastDrawnSeq,
+      visible: renderer.lastVisible, gpu_bytes: renderer.gpuBytes(), gpu_bytes_peak: renderer.peakBytes,
       gpu_bytes_by: Object.fromEntries(renderer.bytes), sort_dispatches: renderer.sortDispatches(), canvas: [canvas.width, canvas.height] }),
     setView: (o: { az?: number; elev?: number; zoom?: number; t?: number; playing?: boolean }) => {
       if (o.az !== undefined) az = (o.az * Math.PI) / 180;
       if (o.elev !== undefined) elev = (o.elev * Math.PI) / 180;
       if (o.zoom !== undefined) distScale = o.zoom;
       if (o.t !== undefined) {                      // seek forward only (the stream decoder is sequential)
-        let pf = Math.floor(playFrames / total) * total + (o.t % total);
-        if (pf < playFrames) pf += total;
-        playFrames = pf;
+        playFrames = forwardSeekTarget(playFrames, o.t, total);
       }
       if (o.playing !== undefined) playing = o.playing;
     },
