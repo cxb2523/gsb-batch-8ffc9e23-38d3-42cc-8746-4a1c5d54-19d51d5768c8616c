@@ -32,7 +32,7 @@ import { lockAxisDelta, shiftPlacementPoint } from "../core/interact/shift";
 import { anchorCursor, applyDrag, type DragState } from "../core/interact/drag";
 import { toggleAnchored as toggleAnchoredDrawing } from "../core/interact/anchor";
 import { makeCoords } from "./coords";
-import { drawScene } from "./scene-canvas";
+import { createCanvasImageLoader, drawScene, type CanvasImageLoader } from "./scene-canvas";
 
 export type MagnetMode = "off" | "weak" | "strong";
 
@@ -447,6 +447,10 @@ export class DrawingManager {
     this.releaseChart(true);
     for (const f of [...this.gestureOff]) f();
     for (const f of this.off) f();
+    // Release the per-chart canvas image cache and detach every pending
+    // image onload before the primitive is detached, so a late load cannot
+    // call back into this manager and no image cache survives the chart.
+    this.primitive.disposeImages();
     this.series.detachPrimitive(this.primitive as ISeriesPrimitive<Time>);
   }
 
@@ -1277,6 +1281,10 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   private readonly m: DrawingManager;
   private request: (() => void) | null = null;
   private readonly view: IPrimitivePaneView;
+  /** Per-chart image pool: the loader's onLoad repaints through requestUpdate
+   *  while attached; disposeImages() (manager destroy / detach) detaches the
+   *  callbacks and clears the pool. */
+  private readonly imageLoader: CanvasImageLoader = createCanvasImageLoader(() => this.requestUpdate());
 
   constructor(m: DrawingManager) {
     this.m = m;
@@ -1288,6 +1296,11 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   }
   detached(): void {
     this.request = null;
+    this.imageLoader.dispose();
+  }
+  /** Release the canvas image cache and all pending load callbacks. Idempotent. */
+  disposeImages(): void {
+    this.imageLoader.dispose();
   }
   paneViews(): readonly IPrimitivePaneView[] {
     return [this.view];
@@ -1323,9 +1336,8 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
       ctx.clip();
       const family = this.m.fontFamily();
       const fillAt = (y: number) => this.m.backgroundAt(y, h);
-      const onAsyncLoad = () => this.requestUpdate();
       for (const s of this.m.scenes(w, h)) {
-        drawScene(ctx, s.scene, { fontFamily: family, anchors: { fillAt, selected: s.selected, hovered: s.hoveredAnchor }, onAsyncLoad });
+        drawScene(ctx, s.scene, { fontFamily: family, anchors: { fillAt, selected: s.selected, hovered: s.hoveredAnchor }, imageLoader: this.imageLoader });
       }
       ctx.restore();
     });

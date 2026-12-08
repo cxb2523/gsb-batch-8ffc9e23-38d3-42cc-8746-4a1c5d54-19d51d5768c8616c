@@ -30,9 +30,58 @@ export type CanvasSceneOptions = {
   fontFamily: string;
   anchors: AnchorStyle;
   /** Called when an image / glyph used by the scene finishes loading (the
-   *  caller redraws). */
+   *  caller redraws). Used only by direct drawScene() callers that do not
+   *  supply an `imageLoader`; the manager's primitive owns its loader. */
   onAsyncLoad?: () => void;
+  /** Lifecycle-owned image cache. The DrawingManager's primitive passes one
+   *  loader per chart and disposes it on destroy, so a late image load can
+   *  never repaint a destroyed chart and the cached images do not outlive it. */
+  imageLoader?: CanvasImageLoader;
 };
+
+/** A cached `<img>` pool with an explicit lifetime. `get` starts the load of
+ *  a src once and returns the decoded image when ready (null while loading).
+ *  `dispose` detaches every load callback and drops the cache; the loader is
+ *  unusable afterwards. */
+export type CanvasImageLoader = {
+  get(src: string): HTMLImageElement | null;
+  dispose(): void;
+};
+
+/** Create an image loader; `onLoad` fires (while alive) whenever one of its
+ *  images finishes loading, so the owner can request a repaint. */
+export function createCanvasImageLoader(onLoad?: () => void): CanvasImageLoader {
+  const images = new Map<string, HTMLImageElement>();
+  let disposed = false;
+  return {
+    get(src) {
+      if (disposed) return null;
+      let im = images.get(src);
+      if (!im) {
+        im = new Image();
+        im.onload = () => {
+          if (!disposed) onLoad?.();
+        };
+        im.onerror = () => {
+          if (images.get(src) === im) images.delete(src);
+        };
+        im.src = src;
+        images.set(src, im);
+      }
+      return im.complete && im.naturalWidth > 0 ? im : null;
+    },
+    dispose() {
+      disposed = true;
+      for (const im of images.values()) {
+        // Detach the callbacks before dropping the elements: a load completing
+        // after dispose must not reach the (possibly destroyed) owner.
+        im.onload = null;
+        im.onerror = null;
+      }
+      images.clear();
+    },
+  };
+}
 
 type Ctx = CanvasRenderingContext2D;
 type Named = { clips: Map<string, (ctx: Ctx) => void>; grads: Map<string, CanvasGradient> };
@@ -305,8 +354,11 @@ function centralShift(ctx: Ctx): number {
   return v;
 }
 
+/** Process-wide fallback cache for direct drawScene() callers (the library's
+ *  DrawingManager uses a per-chart createCanvasImageLoader instead, which is
+ *  disposed on destroy). The first draw's onAsyncLoad is the redraw hook. */
 const images = new Map<string, HTMLImageElement>();
-function loadImage(src: string, o: CanvasSceneOptions): HTMLImageElement | null {
+function loadSharedImage(src: string, o: CanvasSceneOptions): HTMLImageElement | null {
   let im = images.get(src);
   if (!im) {
     im = new Image();
@@ -317,9 +369,15 @@ function loadImage(src: string, o: CanvasSceneOptions): HTMLImageElement | null 
   return im.complete && im.naturalWidth > 0 ? im : null;
 }
 
+/** Acquire an image through the caller's lifecycle loader, or the shared
+ *  fallback for standalone drawScene() use. */
+function acquireImage(src: string, o: CanvasSceneOptions): HTMLImageElement | null {
+  return o.imageLoader ? o.imageLoader.get(src) : loadSharedImage(src, o);
+}
+
 function drawImage(ctx: Ctx, it: Extract<SceneItem, { t: "image" }>, o: CanvasSceneOptions): void {
   if (!it.href) return;
-  const im = loadImage(it.href, o);
+  const im = acquireImage(it.href, o);
   if (!im) return;
   ctx.save();
   if (it.opacity != null) ctx.globalAlpha *= it.opacity;
@@ -343,7 +401,7 @@ function drawGlyph(ctx: Ctx, it: Extract<SceneItem, { t: "glyph" }>, o: CanvasSc
   if (g.startsWith("<svg")) {
     let svg = g.replace(/currentColor/g, it.color);
     if (!/xmlns=/.test(svg)) svg = svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
-    const im = loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, o);
+    const im = acquireImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, o);
     if (im) ctx.drawImage(im, it.x, it.y, it.size, it.size);
     return;
   }

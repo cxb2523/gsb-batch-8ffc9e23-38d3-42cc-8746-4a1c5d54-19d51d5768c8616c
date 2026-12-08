@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Drawing overlay consistency across continuous zoom / pan, label rewrites,
+  hide / show and chart destroy / rebuild (task consistency pass):
+  - **Image loader lifecycle (A4/A6):** the canvas painter's image cache was a
+    process-wide `Map<src, HTMLImageElement>` whose `onload` callback was bound
+    to the first draw's redraw hook and had no cleanup entry. The
+    `DrawingManager`'s primitive now owns a per-chart
+    `createCanvasImageLoader()` (exported from the package): loads are cached
+    per chart, an async decode requests a repaint only while the primitive is
+    attached, and `DrawingManager.destroy()` / primitive detach dispose the
+    loader — every cached `Image` has its `onload` / `onerror` detached and the
+    pool cleared, so a late image load can no longer call back into a destroyed
+    chart or leave an image cache behind. Rebuilding a chart with the same
+    image behaves like the first chart. Direct `drawScene()` callers that do
+    not pass `imageLoader` keep the shared-cache / `onAsyncLoad` contract.
+  - Regression coverage in `test/consistency-lifecycle.test.ts` (15 tests):
+    label box / cut-polygon re-measurement for long and multiline text and
+    byte-identical geometry after rewrite-back and six zoom rounds; hidden
+    drawings building no scene and taking no pointer hit with restore of
+    geometry and z-order; eight zoom rounds where the trusted pointer chain
+    selects exactly the drawing painted at the scene-derived point and the
+    reset projection is exact; the image loader's load / notify / dispose
+    contract and the manager + primitive async-repaint / destroy / rebuild
+    chain; bounded cache growth.
+  - A real-browser probe (`probe/scripts/probe.mjs`, Playwright + system
+    Chrome against the built bundle) verifies the composited pixels of the
+    text cut-outs and images, the full pointer hit matrix across rounds,
+    listener balance and the post-destroy image callback race, with timing
+    ratios for the repaint budget.
+
 ## 0.11.2 (01/12/2026)
 
 ### Fixed
