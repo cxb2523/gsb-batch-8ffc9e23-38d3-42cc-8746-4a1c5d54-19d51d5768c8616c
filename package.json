@@ -14,7 +14,10 @@
     "build": "npm run build --workspaces",
     "lint": "eslint . --ext .ts,.tsx",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "benchmark": "vite-node scripts/benchmark-export.ts",
+    "benchmark:multi": "NODE_OPTIONS=--expose-gc vite-node scripts/benchmark-export.ts --rounds=8 --tag=multiround",
+    "benchmark:processes": "bash scripts/run-benchmark.sh"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",

@@ -71,6 +71,13 @@ export class WebGLHook {
     /* Uniform location → name mapping (proper tracking) */
     readonly uniformNames = new Map<WebGLUniformLocation, string>();
 
+    /* Shader source id → GLSL source (used to recognize sampler uniforms) */
+    private readonly shaderSources = new Map<number, string>();
+    /* programId → set of declared sampler uniform names (cached) */
+    private readonly samplerNamesByProgram = new Map<number, Set<string>>();
+    /* programId → texture unit → sampler uniform name (from uniform1i calls) */
+    private readonly samplerUnitByProgram = new Map<number, Map<number, string>>();
+
     /* Current GL state tracking */
     currentProgram = 0;
     currentVao = 0;
@@ -277,6 +284,7 @@ export class WebGLHook {
                     return function (shader: WebGLShader, source: string) {
                         const id = self.shaderIds.get(shader) ?? 0;
                         const type = self.shaderTypes.get(id) ?? 0;
+                        if (id > 0) self.shaderSources.set(id, source);
                         cb.onShaderSource(id, type, source);
                         return original.call(target, shader, source);
                     };
@@ -305,6 +313,9 @@ export class WebGLHook {
                         original.call(target, program);
                         const pid = self.programIds.get(program) ?? 0;
                         const [vsId, fsId] = self.programShaders.get(pid) ?? [0, 0];
+                        // Shader sources are final at link time; drop any cached
+                        // sampler-name set so it is rebuilt from the linked FS.
+                        self.samplerNamesByProgram.delete(pid);
                         cb.onLinkProgram(pid, vsId, fsId);
                     };
                 }
@@ -340,6 +351,16 @@ export class WebGLHook {
                         const uniformName = self.uniformNames.get(loc) ?? `unknown_${name}`;
                         const value = args.length === 2 ? args[1] : Array.from(args.slice(1));
                         cb.onUniform(self.currentProgram, uniformName, name, value);
+
+                        // Correlate sampler uniforms with texture units so draw
+                        // call bindings carry the real sampler name (role
+                        // resolution depends on it). Only actual sampler
+                        // uniforms declared in the program's fragment shader
+                        // are tracked, avoiding bool/int uniforms whose value
+                        // happens to be 0/1.
+                        if (name === 'uniform1i' || name === 'uniform1iv') {
+                            self.trackSamplerUnit(self.currentProgram, uniformName, name, value);
+                        }
                     };
                 }
 
@@ -427,10 +448,112 @@ export class WebGLHook {
     }
 
     /* --------------------------------------------------------------- */
+    /*  Sampler → unit correlation                                      */
+    /* --------------------------------------------------------------- */
+
+    /**
+     * Extract declared sampler uniform names from the program's fragment shader
+     * source. Cached per program; rebuilt after linkProgram invalidation.
+     */
+    private getSamplerUniformNames(programId: number): Set<string> {
+        const cached = this.samplerNamesByProgram.get(programId);
+        if (cached) return cached;
+
+        const names = new Set<string>();
+        const [, fsId] = this.programShaders.get(programId) ?? [0, 0];
+        const source = fsId ? this.shaderSources.get(fsId) ?? '' : '';
+        if (source) {
+            // Limit work on huge shaders (same bound as ShaderExtractor).
+            const src = source.length > 100_000 ? source.slice(0, 100_000) : source;
+            const regex = /uniform\s+sampler(?:2D|Cube|3D|2DArray|CubeArray|ExternalOES)\s+([A-Za-z_]\w*)/g;
+            let match: RegExpExecArray | null;
+            while ((match = regex.exec(src)) !== null) {
+                names.add(match[1]);
+            }
+        }
+        this.samplerNamesByProgram.set(programId, names);
+        return names;
+    }
+
+    /**
+     * Record the texture unit(s) a sampler uniform is bound to. Called from the
+     * wrapped `uniform1i` / `uniform1iv` methods.
+     */
+    private trackSamplerUnit(
+        programId: number,
+        uniformName: string,
+        methodName: string,
+        value: unknown,
+    ): void {
+        if (programId === 0 || !uniformName || uniformName.startsWith('unknown_')) return;
+        const samplerNames = this.getSamplerUniformNames(programId);
+        // Strip an array index suffix if the location name carried one
+        // (e.g. "u_maps[0]").
+        const baseName = uniformName.replace(/\[0\]$/, '');
+        if (!samplerNames.has(uniformName) && !samplerNames.has(baseName)) return;
+
+        let units: number[] = [];
+        if (methodName === 'uniform1i' && typeof value === 'number' && Number.isInteger(value)) {
+            units = [value];
+        } else if (Array.isArray(value)) {
+            units = value.filter((v): v is number => typeof v === 'number' && Number.isInteger(v));
+        } else if (ArrayBuffer.isView(value)) {
+            const arr = value as ArrayBufferView;
+            if (arr instanceof Int32Array || arr instanceof Uint32Array || arr instanceof Uint16Array) {
+                units = Array.from(arr as ArrayLike<number>);
+            }
+        }
+        // Sanity-bound texture units (WebGL guarantees >= 16; allow up to 64).
+        units = units.filter((u) => u >= 0 && u < 64);
+        if (units.length === 0) return;
+
+        let byUnit = this.samplerUnitByProgram.get(programId);
+        if (!byUnit) {
+            byUnit = new Map<number, string>();
+            this.samplerUnitByProgram.set(programId, byUnit);
+        }
+        for (const unit of units) {
+            byUnit.set(unit, baseName);
+        }
+    }
+
+    /* --------------------------------------------------------------- */
     /*  Helpers                                                         */
     /* --------------------------------------------------------------- */
 
     getActiveTextureBindings(): TextureBinding[] {
+        // Preferred path: emit exactly the textures the current program's
+        // samplers point at, with their real sampler uniform names. This keeps
+        // a draw call's bindings scoped to its own material instead of leaking
+        // every unit ever bound during the session.
+        const samplerUnits = this.samplerUnitByProgram.get(this.currentProgram);
+        if (samplerUnits && samplerUnits.size > 0) {
+            const bindings: TextureBinding[] = [];
+            for (const [unit, samplerName] of samplerUnits) {
+                const targets = this.textureBindings.get(unit);
+                if (!targets) continue;
+
+                // TEXTURE_2D = 0x0DE1 — the normal target for model textures.
+                let texId = targets.get(0x0de1) ?? 0;
+                let boundTarget = 0x0de1;
+                if (texId === 0) {
+                    for (const [targetEnum, id] of targets) {
+                        if (id > 0) {
+                            texId = id;
+                            boundTarget = targetEnum;
+                            break;
+                        }
+                    }
+                }
+                if (texId > 0) {
+                    bindings.push({ unit, target: boundTarget, textureId: texId, samplerUniform: samplerName });
+                }
+            }
+            if (bindings.length > 0) return bindings;
+        }
+
+        // Fallback (no sampler correlation, e.g. uniforms set before the hook
+        // tracked locations): enumerate current unit/target bindings.
         const bindings: TextureBinding[] = [];
         for (const [unit, targets] of this.textureBindings) {
             for (const [target, texId] of targets) {
@@ -455,6 +578,9 @@ export class WebGLHook {
         this.shaderTypes.clear();
         this.programShaders.clear();
         this.uniformNames.clear();
+        this.shaderSources.clear();
+        this.samplerNamesByProgram.clear();
+        this.samplerUnitByProgram.clear();
         this.boundBuffers.clear();
         this.textureBindings.clear();
         this.currentProgram = 0;

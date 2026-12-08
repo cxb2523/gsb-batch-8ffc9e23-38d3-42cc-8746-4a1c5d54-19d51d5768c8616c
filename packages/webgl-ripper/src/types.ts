@@ -142,11 +142,31 @@ export interface RipTexture {
     name: string;
     width: number;
     height: number;
+    /** Raw/encoded pixel payload. An empty ArrayBuffer means pixel data could
+     *  not be read (e.g. cross-origin canvas readback blocked); the texture
+     *  metadata and role are still preserved. */
     data: ArrayBuffer;
     format: number | 'rgba' | 'rgb' | 'rg' | 'r';
     compressed: boolean;
     mimeType: string;
+    /** Resolved PBR role for this texture (filled by SceneReconstructor). */
+    role?: TextureRole;
+    /** How the role was decided: sampler-name | pixel-format | slot. */
+    roleSource?: string;
+    /** Sampler uniform name observed for this texture, when available. */
+    samplerName?: string;
+    /** True when `data` contains readable pixels (false for CORS-blocked). */
+    pixelAvailable?: boolean;
 }
+
+/** PBR texture roles understood by the exporters. */
+export type TextureRole =
+    | 'albedo'
+    | 'normal'
+    | 'metallicRoughness'
+    | 'emissive'
+    | 'occlusion'
+    | 'unknown';
 
 export interface RipNode {
     name: string;

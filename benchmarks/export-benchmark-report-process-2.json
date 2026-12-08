@@ -1,0 +1,105 @@
+{
+  "generatedAt": "2026-12-08T19:18:42.993Z",
+  "tag": "process-2",
+  "nodeVersion": "v24.19.0",
+  "platform": "win32",
+  "arch": "x64",
+  "exposedGc": true,
+  "fixture": {
+    "materials": 36,
+    "meshes": 48,
+    "nodes": 48,
+    "textures": 14,
+    "geometryVariants": 6,
+    "gridSegments": 40,
+    "texturePngSize": 256
+  },
+  "rounds": 1,
+  "stability": {
+    "uniqueGlbHashes": 1,
+    "allBytesEqual": true,
+    "hash": "b09087614440582586f4e975f88c9b381643b5eef829e51ce26cd0380342dcb6"
+  },
+  "naiveBaseline": {
+    "glbBytes": 21828480,
+    "elapsedMs": 39.793,
+    "images": 124,
+    "accessors": 192,
+    "binaryBytes": 21743192
+  },
+  "optimized": {
+    "glbBytes": 1389848,
+    "splitGltfJsonBytes": 39301,
+    "splitBinBytes": 1350536
+  },
+  "savings": {
+    "bytesSaved": 20438632,
+    "percentSmaller": 93.63,
+    "ratioNaiveOverOptimized": 15.71
+  },
+  "timingMs": {
+    "min": 25.459,
+    "median": 25.459,
+    "p95": 25.459,
+    "max": 25.459,
+    "mean": 25.459
+  },
+  "memoryMb": {
+    "rssFirst": 202.9453125,
+    "rssLast": 202.9453125,
+    "rssMax": 202.9453125,
+    "heapFirst": 17.796875,
+    "heapLast": 17.796875,
+    "heapMax": 17.796875,
+    "heapDeltaLastMinusFirst": 0
+  },
+  "reuse": {
+    "textureReferences": 126,
+    "textureLinks": 124,
+    "missingTextureReferences": 2,
+    "uniqueTextureEntries": 14,
+    "uniqueImages": 8,
+    "textureReferenceReuses": 112,
+    "textureContentReuses": 4,
+    "textureReuseTotal": 116,
+    "textureBytesRequested": 18239296,
+    "textureBytesWritten": 1176666,
+    "attributeRequests": 192,
+    "attributePayloadsWritten": 9,
+    "attributeReuseHits": 183,
+    "vertexReuseTotal": 183,
+    "geometryBytesRequested": 3503616,
+    "geometryBytesWritten": 173852,
+    "indicesDroppedFacesPerRound": 96
+  },
+  "records": [
+    {
+      "round": 1,
+      "tag": "process-2",
+      "glbBytes": 1389848,
+      "sha256": "b09087614440582586f4e975f88c9b381643b5eef829e51ce26cd0380342dcb6",
+      "elapsedMs": 25.459,
+      "rssMbBefore": 202.9453125,
+      "heapUsedMbBefore": 17.796875,
+      "heapUsedMbAfter": 18.919921875,
+      "textureRoleReferences": 126,
+      "textureLinks": 124,
+      "missingTextureReferences": 2,
+      "uniqueTextureEntries": 14,
+      "uniqueImages": 8,
+      "textureReferenceReuses": 112,
+      "textureContentReuses": 4,
+      "textureBytesRequested": 18239296,
+      "textureBytesWritten": 1176666,
+      "attributeRequests": 192,
+      "attributePayloadsWritten": 9,
+      "attributeReuseHits": 183,
+      "geometryBytesRequested": 3503616,
+      "geometryBytesWritten": 173852,
+      "indicesDroppedFaces": 96,
+      "indicesDroppedValues": 288,
+      "accessorCount": 9,
+      "bufferViewCount": 17
+    }
+  ]
+}

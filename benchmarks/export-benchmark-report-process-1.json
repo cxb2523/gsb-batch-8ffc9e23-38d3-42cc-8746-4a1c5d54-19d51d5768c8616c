@@ -1,0 +1,105 @@
+{
+  "generatedAt": "2026-12-08T19:18:42.074Z",
+  "tag": "process-1",
+  "nodeVersion": "v24.19.0",
+  "platform": "win32",
+  "arch": "x64",
+  "exposedGc": true,
+  "fixture": {
+    "materials": 36,
+    "meshes": 48,
+    "nodes": 48,
+    "textures": 14,
+    "geometryVariants": 6,
+    "gridSegments": 40,
+    "texturePngSize": 256
+  },
+  "rounds": 1,
+  "stability": {
+    "uniqueGlbHashes": 1,
+    "allBytesEqual": true,
+    "hash": "b09087614440582586f4e975f88c9b381643b5eef829e51ce26cd0380342dcb6"
+  },
+  "naiveBaseline": {
+    "glbBytes": 21828480,
+    "elapsedMs": 39.331,
+    "images": 124,
+    "accessors": 192,
+    "binaryBytes": 21743192
+  },
+  "optimized": {
+    "glbBytes": 1389848,
+    "splitGltfJsonBytes": 39301,
+    "splitBinBytes": 1350536
+  },
+  "savings": {
+    "bytesSaved": 20438632,
+    "percentSmaller": 93.63,
+    "ratioNaiveOverOptimized": 15.71
+  },
+  "timingMs": {
+    "min": 30.626,
+    "median": 30.626,
+    "p95": 30.626,
+    "max": 30.626,
+    "mean": 30.626
+  },
+  "memoryMb": {
+    "rssFirst": 208.62890625,
+    "rssLast": 208.62890625,
+    "rssMax": 208.62890625,
+    "heapFirst": 17.748046875,
+    "heapLast": 17.748046875,
+    "heapMax": 17.748046875,
+    "heapDeltaLastMinusFirst": 0
+  },
+  "reuse": {
+    "textureReferences": 126,
+    "textureLinks": 124,
+    "missingTextureReferences": 2,
+    "uniqueTextureEntries": 14,
+    "uniqueImages": 8,
+    "textureReferenceReuses": 112,
+    "textureContentReuses": 4,
+    "textureReuseTotal": 116,
+    "textureBytesRequested": 18239296,
+    "textureBytesWritten": 1176666,
+    "attributeRequests": 192,
+    "attributePayloadsWritten": 9,
+    "attributeReuseHits": 183,
+    "vertexReuseTotal": 183,
+    "geometryBytesRequested": 3503616,
+    "geometryBytesWritten": 173852,
+    "indicesDroppedFacesPerRound": 96
+  },
+  "records": [
+    {
+      "round": 1,
+      "tag": "process-1",
+      "glbBytes": 1389848,
+      "sha256": "b09087614440582586f4e975f88c9b381643b5eef829e51ce26cd0380342dcb6",
+      "elapsedMs": 30.626,
+      "rssMbBefore": 208.62890625,
+      "heapUsedMbBefore": 17.748046875,
+      "heapUsedMbAfter": 19.5078125,
+      "textureRoleReferences": 126,
+      "textureLinks": 124,
+      "missingTextureReferences": 2,
+      "uniqueTextureEntries": 14,
+      "uniqueImages": 8,
+      "textureReferenceReuses": 112,
+      "textureContentReuses": 4,
+      "textureBytesRequested": 18239296,
+      "textureBytesWritten": 1176666,
+      "attributeRequests": 192,
+      "attributePayloadsWritten": 9,
+      "attributeReuseHits": 183,
+      "geometryBytesRequested": 3503616,
+      "geometryBytesWritten": 173852,
+      "indicesDroppedFaces": 96,
+      "indicesDroppedValues": 288,
+      "accessorCount": 9,
+      "bufferViewCount": 17
+    }
+  ]
+}

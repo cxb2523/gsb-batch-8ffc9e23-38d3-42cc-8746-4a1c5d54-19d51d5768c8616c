@@ -4,6 +4,7 @@
  */
 
 import type { RipScene, RipMesh, RipPrimitive, RipMaterial } from '@platform/webgl-ripper';
+import { sanitizeIndexFaces } from '@platform/webgl-ripper';
 
 export interface OBJExportResult {
     obj: string;
@@ -67,32 +68,50 @@ export class OBJExporter {
                     }
                 }
 
-                // Faces
+                // Faces — sanitize indices against THIS primitive's vertex
+                // count so out-of-range faces are dropped, never emitted.
+                let faceIndices: ArrayLike<number> | null = prim.indices;
                 if (prim.indices) {
-                    const triCount = prim.indices.length / 3;
+                    const vertexCount = prim.vertexCount > 0 ? prim.vertexCount : posCount;
+                    const sanitized = sanitizeIndexFaces(prim.indices, vertexCount, prim.mode);
+                    faceIndices = sanitized.indices;
+                }
+
+                if (faceIndices && faceIndices.length >= 3) {
+                    const triCount = Math.floor(faceIndices.length / 3);
                     for (let i = 0; i < triCount; i++) {
-                        const i0 = prim.indices[i * 3] + globalVertexOffset;
-                        const i1 = prim.indices[i * 3 + 1] + globalVertexOffset;
-                        const i2 = prim.indices[i * 3 + 2] + globalVertexOffset;
+                        const local0 = faceIndices[i * 3];
+                        const local1 = faceIndices[i * 3 + 1];
+                        const local2 = faceIndices[i * 3 + 2];
+
+                        // Final bounds guard: every corner must address a vertex
+                        // appended by this primitive.
+                        if ([local0, local1, local2].some((idx) => idx < 0 || idx >= posCount)) {
+                            continue;
+                        }
+
+                        const i0 = local0 + globalVertexOffset;
+                        const i1 = local1 + globalVertexOffset;
+                        const i2 = local2 + globalVertexOffset;
 
                         if (prim.normals && prim.uvs) {
-                            const n0 = prim.indices[i * 3] + globalNormalOffset;
-                            const n1 = prim.indices[i * 3 + 1] + globalNormalOffset;
-                            const n2 = prim.indices[i * 3 + 2] + globalNormalOffset;
-                            const t0 = prim.indices[i * 3] + globalUVOffset;
-                            const t1 = prim.indices[i * 3 + 1] + globalUVOffset;
-                            const t2 = prim.indices[i * 3 + 2] + globalUVOffset;
+                            const n0 = local0 + globalNormalOffset;
+                            const n1 = local1 + globalNormalOffset;
+                            const n2 = local2 + globalNormalOffset;
+                            const t0 = local0 + globalUVOffset;
+                            const t1 = local1 + globalUVOffset;
+                            const t2 = local2 + globalUVOffset;
                             obj += `f ${i0}/${t0}/${n0} ${i1}/${t1}/${n1} ${i2}/${t2}/${n2}\n`;
                         } else if (prim.normals) {
-                            const n0 = prim.indices[i * 3] + globalNormalOffset;
-                            const n1 = prim.indices[i * 3 + 1] + globalNormalOffset;
-                            const n2 = prim.indices[i * 3 + 2] + globalNormalOffset;
+                            const n0 = local0 + globalNormalOffset;
+                            const n1 = local1 + globalNormalOffset;
+                            const n2 = local2 + globalNormalOffset;
                             obj += `f ${i0}//${n0} ${i1}//${n1} ${i2}//${n2}\n`;
                         } else {
                             obj += `f ${i0} ${i1} ${i2}\n`;
                         }
                     }
-                } else {
+                } else if (!prim.indices) {
                     // Non-indexed: every 3 vertices form a triangle
                     const triCount = posCount / 3;
                     for (let i = 0; i < triCount; i++) {
@@ -141,32 +160,48 @@ export class OBJExporter {
             const specular = 1.0 - mat.roughness;
             mtl += `Ks ${specular.toFixed(4)} ${specular.toFixed(4)} ${specular.toFixed(4)}\n`;
             mtl += `Ns ${(specular * 100).toFixed(1)}\n`;
+            mtl += `Pm ${mat.metallic.toFixed(4)}\n`;
+            mtl += `Pr ${mat.roughness.toFixed(4)}\n`;
 
             if (mat.emissive[0] > 0 || mat.emissive[1] > 0 || mat.emissive[2] > 0) {
                 mtl += `Ke ${mat.emissive[0].toFixed(4)} ${mat.emissive[1].toFixed(4)} ${mat.emissive[2].toFixed(4)}\n`;
             }
 
-            // Texture references (bounds-checked)
-            if (mat.albedoTextureIndex !== null && mat.albedoTextureIndex >= 0 && mat.albedoTextureIndex < scene.textures.length) {
-                const tex = scene.textures[mat.albedoTextureIndex];
-                if (tex?.data) {
-                    const filename = `${tex.name}.png`;
-                    mtl += `map_Kd ${filename}\n`;
-                    textureFiles.set(filename, tex.data);
-                }
-            }
-            if (mat.normalTextureIndex !== null && mat.normalTextureIndex >= 0 && mat.normalTextureIndex < scene.textures.length) {
-                const tex = scene.textures[mat.normalTextureIndex];
-                if (tex?.data) {
-                    const filename = `${tex.name}_normal.png`;
-                    mtl += `map_Bump ${filename}\n`;
-                    textureFiles.set(filename, tex.data);
-                }
-            }
+            // Texture references — role-correct, bounds-checked, and payload
+            // files are deduplicated by filename (shared texture → one file).
+            mtl = this.emitTextureReference(mtl, textureFiles, scene, mat.albedoTextureIndex, 'map_Kd', 'albedo');
+            mtl = this.emitTextureReference(mtl, textureFiles, scene, mat.normalTextureIndex, 'map_Bump', 'normal');
+            mtl = this.emitTextureReference(mtl, textureFiles, scene, mat.normalTextureIndex, 'norm', 'normal');
+            mtl = this.emitTextureReference(mtl, textureFiles, scene, mat.metallicRoughnessTextureIndex, 'map_Pm', 'metallicRoughness');
+            mtl = this.emitTextureReference(mtl, textureFiles, scene, mat.emissiveTextureIndex, 'map_Ke', 'emissive');
 
             mtl += '\n';
         }
 
         return { obj, mtl, textureFiles };
+    }
+
+    /**
+     * Add an MTL texture line and register the pixel payload in the output file
+     * map. Missing-pixel textures are skipped (metadata lives in the scene) and
+     * never invalidate the material.
+     */
+    private emitTextureReference(
+        mtl: string,
+        textureFiles: Map<string, ArrayBuffer>,
+        scene: RipScene,
+        textureIndex: number | null,
+        mtlKeyword: string,
+        roleSuffix: string,
+    ): string {
+        if (textureIndex === null || textureIndex < 0 || textureIndex >= scene.textures.length) return mtl;
+        const tex = scene.textures[textureIndex];
+        if (!tex?.data || tex.data.byteLength === 0) return mtl;
+
+        // Role-suffixed filename keeps roles distinct; the Map ensures the same
+        // filename/payload is written once even when many materials share it.
+        const filename = `${tex.name}_${roleSuffix}.png`;
+        textureFiles.set(filename, tex.data);
+        return mtl + `${mtlKeyword} ${filename}\n`;
     }
 }

@@ -179,17 +179,27 @@ export class ShaderExtractor {
 
     /**
      * Map common GLSL attribute variable names to glTF semantic names.
+     * Matching is separator/camel tolerant so conventional names such as
+     * `a_position`, `aNormal`, `v_texCoord0`, `a_uv1` all resolve correctly
+     * (a `\bpos`-style regex would miss `a_position` because `_` is a word
+     * character and no boundary exists between `_` and `p`).
      */
     private inferSemanticName(glslName: string): string {
-        const n = glslName.toLowerCase();
+        // Lowercase and strip separators so `a_position` → `aposition`,
+        // `a-tex-coord` → `atexcoord`.
+        const n = glslName.toLowerCase().replace(/[\s_\-./]+/g, '');
 
-        if (/\bpos(ition)?\b|\bvertex\b/.test(n)) return 'POSITION';
-        if (/\bnorm(al)?\b/.test(n)) return 'NORMAL';
-        if (/\btang(ent)?\b/.test(n)) return 'TANGENT';
-        if (/te?x.?coord|\buv\b/.test(n)) return 'TEXCOORD_0';
-        if (/\bcolor\b|\bcol\b/.test(n)) return 'COLOR_0';
-        if (/\bjoint\b|\bbone\b|\bskin\b/.test(n)) return 'JOINTS_0';
-        if (/\bweight\b/.test(n)) return 'WEIGHTS_0';
+        if (/position|^pos|pos$|vertex/.test(n)) return 'POSITION';
+        if (/normal|^nrm|norm/.test(n)) return 'NORMAL';
+        if (/tangent|tang/.test(n)) return 'TANGENT';
+        if (/texcoord|texturecoord|uv[01]?$|^uv/.test(n)) {
+            // Explicit second UV set (`a_uv1`, `texCoord1`, `uv2`-style).
+            if (/texcoord1|texturecoord1|uv1$|uv2$/.test(n)) return 'TEXCOORD_1';
+            return 'TEXCOORD_0';
+        }
+        if (/color|colour|^col$|col0/.test(n)) return 'COLOR_0';
+        if (/joint|bone|skin|jnt/.test(n)) return 'JOINTS_0';
+        if (/weight|blendweight/.test(n)) return 'WEIGHTS_0';
 
         return glslName; // fallback: use the raw name
     }

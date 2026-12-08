@@ -1,0 +1,44 @@
+# Export Benchmark Report
+
+- Generated: 2026-12-08T19:18:43.911Z
+- Tag: `process-3`
+- Runtime: Node v24.19.0 (win32/x64), explicit GC: true
+- Fixture: 36 materials, 48 models/nodes, 14 textures, 6 shared geometry variants (40×40 grid)
+
+## Per-round metrics (optimized single-file GLB, one exporter instance)
+
+| Round | GLB bytes | sha256 (first 12) | Time (ms) | RSS (MB) | Heap before (MB) | Heap after (MB) | Tex reuse | Vertex reuse | Dropped faces |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1,389,848 | `b09087614440` | 25.061 | 203.796875 | 17.826171875 | 18.275390625 | 116 | 183 | 96 |
+
+## Dedup vs naive per-write baseline
+
+| Export path | Bytes | Images/accessors |
+|---|---:|---:|
+| Naive GLB (`deduplicate:false`) | 21,828,480 | 124 images / 192 accessors |
+| Optimized GLB (this run) | 1,389,848 | 8 images / 9 accessors |
+| Separated glTF JSON | 39,301 | — |
+| Separated scene.bin | 1,350,536 | — |
+
+**Byte reduction: 20,438,632 bytes (93.63% smaller, 15.71× less).**
+
+## Reuse counts (per round, identical every round)
+
+- Texture role references: 126
+- Distinct texture entries referenced: 14; distinct pixel images written: 8
+- Texture reference reuses (same scene texture → one glTF texture): 112
+- Texture content reuses (byte-identical entries share pixels): 4
+- Missing-pixel (CORS) references preserved with metadata: 2
+- Texture payload bytes requested (naive accounting): 18,239,296; written: 1,176,666
+- Vertex/attribute requests: 192; payloads written: 9; accessor reuse hits: 183
+- Geometry bytes requested: 3,503,616; written: 173,852
+- Out-of-range index faces dropped: 96 (288 bad index values)
+
+## Stability / memory
+
+- Unique GLB hashes across 1 rounds: 1 (all bytes equal: true)
+- Time min/median/p95/max/mean (ms): 25.061 / 25.061 / 25.061 / 25.061 / 25.061
+- RSS MB first/last/max: 203.796875 / 203.796875 / 203.796875
+- Heap MB first/last/max: 17.826171875 / 17.826171875 / 17.826171875 (delta last−first: 0)
+
+Artifacts: `benchmarks/out/bench-scene.glb`, `bench-scene.gltf`, `bench-scene.bin`.
