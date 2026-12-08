@@ -26,6 +26,8 @@ import {
   buildCatLiteRgbaComposite,
   buildRasHdrOverrides,
   updateCatLiteRgbaOpacity,
+  reorderTissueMapToRas,
+  buildRasTissueHeaderOverrides,
   computeCatLiteStats,
   buildCatLiteStatsCsv,
 } from './pve-overlay.js'
@@ -464,12 +466,21 @@ async function main() {
   }
 
   function applyOverlayOpacity() {
-    const opacity = Number(opacitySlider1.value)
+    const opacity = Math.max(0, Math.min(1, Number(opacitySlider1.value) || 0))
     if (seg?.kind === 'tissues' && nv.volumes[1] === seg.overlay) {
-      if (opacity > 0) {
-        updateCatLiteRgbaOpacity(seg.rgba, seg.activeAlphaOffsets, seg.activeBaseAlpha, opacity)
-      }
-      seg.overlay.opacity = opacity
+      // The PVE layer is one DT_RGBA32 texture. NiiVue's 2D slice composite
+      // samples it with the shader overlayOpacity fixed at 1 (raw RGBA path
+      // bypasses the colormap orient pass that bakes volume.opacity for label
+      // overlays), and the 3D ray-marcher likewise reads the texture alpha.
+      // Therefore the slider value is baked into the active-voxel alpha bytes
+      // by the O(active) helper (idempotent from the stored full-strength
+      // base alphas, so drag events never compound), and updateVolumeData
+      // pushes the buffer to the GPU once per RAF-coalesced tick. Keeping the
+      // volume uniform at 1 prevents any second multiplication on paths that
+      // do read volume.opacity. Baking at 0 also fully hides the layer (the
+      // snapshot skipped the bake when opacity was 0).
+      updateCatLiteRgbaOpacity(seg.rgba, seg.activeAlphaOffsets, seg.activeBaseAlpha, opacity)
+      seg.overlay.opacity = 1
       refreshOverlayOnly({ dataChanged: true, allowAffineFastPath: false })
       return
     }
@@ -492,6 +503,10 @@ async function main() {
     while (nv.model.volumes.length > 1) {
       nv.model.removeVolume(nv.model.volumes.length - 1)
     }
+    // The overlay volumes are detached from the viewer; drop the retired
+    // segment's large typed arrays now rather than waiting for GC across
+    // repeated model switches / segmentation runs.
+    releaseRetiredSegment(seg)
   }
 
   async function removeOverlays() {
@@ -560,6 +575,29 @@ async function main() {
     const totalMm3 = rows.reduce((s, r) => s + r.volume_mm3, 0)
     seg.stats = { rows, totalMm3 }
     return seg.stats
+  }
+
+  /**
+   * Stats view for the CURRENT isolation state. For PVE tissues the cached
+   * full run (all three maps, computed once) is the single source of truth;
+   * when one tissue is soloed the panel/CSV see only that tissue's row while
+   * the ICV denominator stays the full GM+WM+CSF volume so "% of ICV" keeps
+   * its meaning and the isolated value is exactly the pre-isolation one.
+   * Label/mask segmentations are unaffected by tissue isolation.
+   */
+  function getActiveStatsView() {
+    const all = getComputedStats()
+    if (!all) return null
+    if (seg?.kind !== 'tissues' || isolatedTissueIndex === null) {
+      return { rows: all.rows, totalMm3: all.totalMm3, isolatedIndex: null, summaryMm3: all.totalMm3 }
+    }
+    const row = all.rows.find((r) => r.tissueIndex === isolatedTissueIndex) || null
+    return {
+      rows: row ? [row] : [],
+      totalMm3: all.totalMm3,
+      isolatedIndex: isolatedTissueIndex,
+      summaryMm3: row?.volume_mm3 ?? 0,
+    }
   }
 
   function drawIsolationHUD() {
@@ -639,7 +677,10 @@ async function main() {
 
   function applyTissueIsolation() {
     if (seg?.kind !== 'tissues') return
-    const opacity = Number(opacitySlider1.value)
+    const opacity = Math.max(0, Math.min(1, Number(opacitySlider1.value) || 0))
+    // Rebuild the composited RGBA for the isolated tissue with the current
+    // slider opacity baked into alpha (the RGBA texture is the opacity
+    // source for both slice and 3D rendering); the volume uniform stays 1.
     const rebuilt = buildCatLiteRgbaComposite(
       seg.maps,
       seg.entry,
@@ -651,7 +692,7 @@ async function main() {
     seg.activeAlphaOffsets = rebuilt.activeAlphaOffsets
     seg.activeBaseAlpha = rebuilt.activeBaseAlpha
     seg.overlay.img = rebuilt.rgba
-    seg.overlay.opacity = opacity
+    seg.overlay.opacity = 1
 
     if (isolatedTissueIndex === null) {
       isolationHudData = null
@@ -875,6 +916,8 @@ async function main() {
               }
             : null
 
+        // Bake the initial slider opacity into the RGBA alpha (the RGBA
+        // texture is the single opacity source for both 2D slices and 3D).
         const comp = buildCatLiteRgbaComposite(tissueMaps, entry, null, opacity, rasLayout)
         const rasVolOverrides = comp.isRasOrdered
           ? {
@@ -908,7 +951,9 @@ async function main() {
             robustMax: 255,
             globalMin: 0,
             globalMax: 255,
-            opacity,
+            // Alpha already carries the baked slider opacity; keep the volume
+            // uniform at 1 so 2D/3D paths never apply opacity twice.
+            opacity: 1,
           },
         )
         await swapOverlay(overlayVol)
@@ -1135,6 +1180,65 @@ async function main() {
     })
   }
 
+  /**
+   * Release the large CPU-side buffers of a segment that is being retired by a
+   * model swap / new volume load. GPU textures are owned by NiiVue's renderer
+   * caches (single-slot RGBA/orient caches delete or overwrite the previous
+   * texture on the next GL update), so only the JS typed arrays need explicit
+   * dropping to keep repeated model switches / re-segmentation from growing
+   * the JS heap linearly.
+   */
+  function releaseRetiredSegment(s) {
+    if (!s) return
+    if (s.kind === 'tissues') {
+      if (s.overlay) s.overlay.img = null
+      s.rgba = null
+      s.activeAlphaOffsets = null
+      s.activeBaseAlpha = null
+      s.maps = null
+      s.rawTissues = null
+      s.stats = null
+    } else if (s.kind === 'labels') {
+      s.labels = null
+      s.rawImage = null
+      s.stats = null
+    } else if (s.kind === 'mask') {
+      s.mask = null
+      s.rawMask = null
+      s.rawImage = null
+      s.stats = null
+    }
+  }
+
+  /**
+   * The single export plan shared by Native and Conformed PVE exports, so the
+   * saved files always reflect (a) the current isolation state (soloed tissue
+   * only) and (b) the exact voxel layout + orientation shown on screen: when
+   * the viewer reorients native storage into RAS, the exported map is
+   * reordered into that same RAS grid and carries the matching matRAS header
+   * via buildRasTissueHeaderOverrides; identity geometry keeps the native
+   * map/header unchanged.
+   */
+  function buildTissueExportPlan() {
+    if (seg?.kind !== 'tissues' || !nv.volumes[0]) return []
+    const base = nv.volumes[0]
+    const keys = ['gm', 'wm', 'csf']
+    const indices = isolatedTissueIndex === null ? [0, 1, 2] : [isolatedTissueIndex]
+    return indices.map((i) => {
+      const nativeMap = seg.maps[i]
+      if (seg.rasLayout && base?.matRAS) {
+        const rasMap = reorderTissueMapToRas(nativeMap, seg.rasLayout)
+        const hdr = makeNativeHeaderCopy(
+          base.hdr,
+          buildRasTissueHeaderOverrides(base, seg.rasLayout, nativeMap),
+        )
+        return { index: i, key: keys[i], map: rasMap, hdr, layout: 'ras' }
+      }
+      const hdr = makeNativeHeaderCopy(base.hdr, buildTissueNativeHeaderOverrides(nativeMap))
+      return { index: i, key: keys[i], map: nativeMap, hdr, layout: 'native' }
+    })
+  }
+
   async function saveNative({ includeMask = false, useFreeSurfer = false } = {}) {
     if (!seg || !nv.volumes[0]) return
     setBusy(true)
@@ -1143,10 +1247,11 @@ async function main() {
       const base = nv.volumes[0]
       const stem = stripNiftiExt(base.name || 'volume')
       if (seg.kind === 'tissues') {
-        const keys = ['gm', 'wm', 'csf']
-        for (let i = 0; i < keys.length; i++) {
-          const hdr = makeNativeHeaderCopy(base.hdr, buildTissueNativeHeaderOverrides(seg.maps[i]))
-          await downloadVolume(hdr, seg.maps[i], `${stem}_${keys[i]}_native.nii.gz`)
+        // One file per active tissue: all three in overview mode, only the
+        // soloed tissue while isolation is active. Layout/header match the
+        // on-screen RAS composite so external viewers align with the screen.
+        for (const item of buildTissueExportPlan()) {
+          await downloadVolume(item.hdr, item.map, `${stem}_${item.key}_native.nii.gz`)
         }
       } else if (seg.kind === 'mask') {
         const parsed = parseUncompressedNifti1(seg.rawImage)
@@ -1223,15 +1328,15 @@ async function main() {
 
         if (seg.kind === 'tissues') {
           niimath.setOutputDataType('float')
-          const keys = ['gm', 'wm', 'csf']
-          for (let i = 0; i < keys.length; i++) {
-            const hdr = makeNativeHeaderCopy(base.hdr, buildTissueNativeHeaderOverrides(seg.maps[i]))
-            const rawNii = await serializeVolumeToBytes(hdr, seg.maps[i], `${keys[i]}.nii`)
+          // Same isolation scoping and RAS-consistent geometry as Native
+          // export; niimath reslices each plan item onto the conformed ref.
+          for (const item of buildTissueExportPlan()) {
+            const rawNii = await serializeVolumeToBytes(item.hdr, item.map, `${item.key}.nii`)
             const outFile = await niimath
-              .image(rawNii, `${keys[i]}.nii`)
+              .image(rawNii, `${item.key}.nii`)
               .resliceNN(ref)
-              .run(`${stem}_${keys[i]}_conformed.nii.gz`)
-            downloadBlob(outFile, `${stem}_${keys[i]}_conformed.nii.gz`)
+              .run(`${stem}_${item.key}_conformed.nii.gz`)
+            downloadBlob(outFile, `${stem}_${item.key}_conformed.nii.gz`)
           }
         } else if (seg.kind === 'mask') {
           niimath.setOutputDataType('input')
@@ -1473,7 +1578,13 @@ async function main() {
       return
     }
 
-    const { rows, totalMm3 } = getComputedStats()
+    const statsView = getActiveStatsView()
+    const rows = statsView?.rows ?? []
+    // pctDenom is the reference total (full ICV for PVE even when one tissue
+    // is isolated); summaryMm3 is the volume shown in the cm³ toolbar line.
+    const pctDenom = statsView?.totalMm3 ?? 0
+    const summaryMm3 = statsView?.summaryMm3 ?? 0
+    const isTissueScoped = seg.kind === 'tissues' && isolatedTissueIndex !== null
     if (!rows.length) {
       showModal('Region volumes', '<p>No non-background regions found in this segmentation.</p>')
       return
@@ -1494,7 +1605,7 @@ async function main() {
 
     let body = ''
     for (const r of rows) {
-      const pct = totalMm3 > 0 ? (r.volume_mm3 / totalMm3) * 100 : 0
+      const pct = pctDenom > 0 ? (r.volume_mm3 / pctDenom) * 100 : 0
       const wAbs = maxVol > 0 ? (r.volume_mm3 / maxVol) * 100 : 0
       const isIso = isCatLite ? isolatedTissueIndex === r.tissueIndex : isolatedLabel === r.label
       const fsId = !isCatLite && fsLut && r.label < fsLut.length ? fsLut[r.label] : null
@@ -1558,7 +1669,9 @@ async function main() {
       : rows.length === 1
         ? 'region'
         : 'regions'
-    const totalSuffix = isCatLite ? ' cm\u00b3 ICV' : ' cm\u00b3'
+    // Full PVE overview sums GM+WM+CSF into the ICV; a soloed tissue shows
+    // its own volume instead of the whole ICV in the cm\u00b3 summary line.
+    const totalSuffix = isCatLite && !isTissueScoped ? ' cm\u00b3 ICV' : ' cm\u00b3'
     const pctLabel = isCatLite ? '% of ICV' : '% of total'
     const searchHtml =
       rows.length > 8
@@ -1574,7 +1687,7 @@ async function main() {
             <button type="button" data-mode="cm3" class="active" aria-pressed="true">cm\u00b3</button>
             <button type="button" data-mode="pct" aria-pressed="false">${pctLabel}</button>
           </div>
-          <span class="stat-total" id="statsUnitLabel">${rows.length} ${unitNoun} &middot; ${fmtCm3(totalMm3)}${totalSuffix}</span>
+          <span class="stat-total" id="statsUnitLabel">${rows.length} ${unitNoun} &middot; ${fmtCm3(summaryMm3)}${totalSuffix}</span>
           ${searchHtml}
         </div>
         <div id="statsRows">
@@ -1609,12 +1722,18 @@ async function main() {
         visibleCount === rows.length
           ? `${rows.length} ${unitNoun}`
           : `${visibleCount} of ${rows.length} ${unitNoun}`
-      const totalText =
-        currentMode === 'pct'
-          ? isCatLite
-            ? '100% of ICV'
-            : '100% of volume'
-          : `${fmtCm3(totalMm3)}${totalSuffix}`
+      let totalText
+      if (currentMode === 'pct') {
+        if (isCatLite) {
+          totalText = isTissueScoped && pctDenom > 0
+            ? `${((summaryMm3 / pctDenom) * 100).toFixed(1)}% of ICV`
+            : '100% of ICV'
+        } else {
+          totalText = '100% of volume'
+        }
+      } else {
+        totalText = `${fmtCm3(summaryMm3)}${totalSuffix}`
+      }
       unitEl.textContent = `${countText} \u00b7 ${totalText}`
     }
 
@@ -1701,7 +1820,10 @@ async function main() {
 
     $('statsDownloadBtn').onclick = () => {
       if (isCatLite) {
-        downloadBlob(buildCatLiteStatsCsv(rows, totalMm3), 'tissue_stats.csv', 'text/csv')
+        // In isolation `rows` contains only the soloed tissue; the ICV
+        // denominator is still the full GM+WM+CSF total so pct_icv matches
+        // the all-tissue report.
+        downloadBlob(buildCatLiteStatsCsv(rows, pctDenom), 'tissue_stats.csv', 'text/csv')
       } else {
         downloadBlob(buildStatsCsv(rows, fsLut), 'mask_stats.csv', 'text/csv')
       }
@@ -2226,6 +2348,7 @@ async function main() {
   // Replacing base volume clears active segmentation state
   nv.addEventListener('volumeLoaded', () => {
     if (nv.volumes.length > 1) return
+    releaseRetiredSegment(seg)
     seg = null
     resetIsolationState()
     updateActiveModelBadge(null)

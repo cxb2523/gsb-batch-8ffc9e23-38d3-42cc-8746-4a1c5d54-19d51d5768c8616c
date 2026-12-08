@@ -331,7 +331,57 @@ export function buildRasHdrOverrides(base, rasLayout) {
 }
 
 /**
+ * Reorder a native-storage-order tissue map into NiiVue's RAS voxel layout
+ * using the same `img2RAS` index mapping as {@link buildCatLiteRgbaComposite}.
+ * The returned buffer is the exact voxel order carried by the on-screen
+ * DT_RGBA32 overlay (whose header uses {@link buildRasHdrOverrides}), so an
+ * exported probability map can be made geometrically identical to the screen
+ * instead of relying on a second, divergent index layout.
+ *
+ * Works for the zero-copy Uint8Array quantized views as well as Float32Array
+ * maps; returns a fresh tightly-packed array (the input is never mutated).
+ */
+export function reorderTissueMapToRas(map, rasLayout) {
+  if (!map) return map
+  const layout = rasLayout && rasLayout.dimsRAS && rasLayout.img2RASstart && rasLayout.img2RASstep
+  if (!layout) return map
+  const [, nxR, nyR, nzR] = rasLayout.dimsRAS
+  const nR = nxR * nyR * nzR
+  const out = map instanceof Uint8Array ? new Uint8Array(nR) : new Float32Array(nR)
+  const [sx, sy, sz] = rasLayout.img2RASstart
+  const [stx, sty, stz] = rasLayout.img2RASstep
+  let dstIdx = 0
+  for (let rz = 0; rz < nzR; rz++) {
+    const zOff = sx + sy + sz + rz * stz
+    for (let ry = 0; ry < nyR; ry++) {
+      let srcIdx = zOff + ry * sty
+      for (let rx = 0; rx < nxR; rx++, dstIdx++, srcIdx += stx) {
+        out[dstIdx] = map[srcIdx]
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * Header overrides for a single tissue probability map exported in the RAS
+ * layout: RAS dims/pixDims/affine (matching the screen overlay) plus the
+ * storage-datatype/scaling overrides for the map itself.
+ */
+export function buildRasTissueHeaderOverrides(base, rasLayout, map) {
+  return {
+    ...buildRasHdrOverrides(base, rasLayout),
+    ...buildTissueNativeHeaderOverrides(map),
+  }
+}
+
+/**
  * Fast (~1.5 ms) in-place alpha update when the overlay opacity slider drags.
+ *
+ * NOTE: the app's PVE slider no longer uses this on the drag path — NiiVue
+ * applies `volume.opacity` as a live shader uniform to the RGBA overlay, so
+ * dragging only updates the uniform and redraws. This helper remains for
+ * callers that bake an explicit opacity into a static RGBA buffer.
  */
 export function updateCatLiteRgbaOpacity(rgba, activeAlphaOffsets, activeBaseAlpha, opacity) {
   const op = Math.max(0, Math.min(1, Number(opacity) || 0))
@@ -356,12 +406,13 @@ export function computeCatLiteStats(
   voxelVolMm3,
   dims,
   modelEntry,
-  { slope = 1, inter = 0 } = {},
+  { slope = 1, inter = 0, isolatedIndex = null } = {},
 ) {
   const tissues = resolveCatLiteTissues(modelEntry)
   const minProb = modelEntry?.probabilityDisplayMin ?? 0.03
   const sSlope = Number.isFinite(slope) && slope !== 0 ? slope : 1
   const sInter = Number.isFinite(inter) ? inter : 0
+  const iso = Number.isInteger(isolatedIndex) && isolatedIndex >= 0 && isolatedIndex < 3 ? isolatedIndex : null
   const [nx, ny, nz] = dims
   const [gm, wm, csf] = maps
   const u8_0 = gm instanceof Uint8Array
@@ -412,9 +463,12 @@ export function computeCatLiteStats(
         const p1 = u8_1 ? U8_TO_FRAC[raw1] : raw1
         const p2 = u8_2 ? U8_TO_FRAC[raw2] : raw2
         const v = imgArr[i] * sSlope + sInter
-        accumulate(acc[0], p0, v, x, y, z)
-        accumulate(acc[1], p1, v, x, y, z)
-        accumulate(acc[2], p2, v, x, y, z)
+        // Isolation scoping: when one tissue is soloed, the other two maps
+        // must not contribute to any statistic (volume, intensity moments,
+        // centroid, min/max) — panel, CSV and export share this same state.
+        if (iso === null || iso === 0) accumulate(acc[0], p0, v, x, y, z)
+        if (iso === null || iso === 1) accumulate(acc[1], p1, v, x, y, z)
+        if (iso === null || iso === 2) accumulate(acc[2], p2, v, x, y, z)
       }
     }
   }
