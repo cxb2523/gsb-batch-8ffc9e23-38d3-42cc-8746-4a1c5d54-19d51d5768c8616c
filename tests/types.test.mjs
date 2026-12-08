@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 test('all public JavaScript APIs have usable TypeScript declarations',()=>{
   const root=process.env.CRT_TEST_PACKAGE_ROOT?`${process.env.CRT_TEST_PACKAGE_ROOT}/`:fileURLToPath(new URL('../',import.meta.url));
   const filename=`${root}tests/consumer.mts`;
+  const normalizedFilename=filename.replace(/\\/g,'/');
   const source=`
     import {createElement,createRef} from 'react';
     import {createRuntime,CRTRenderer,PRESETS,prepareInput,resolveSettings,type CRTSettings} from 'crt-shader';
@@ -38,7 +39,10 @@ test('all public JavaScript APIs have usable TypeScript declarations',()=>{
   `;
   const options={strict:true,noEmit:true,skipLibCheck:true,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.NodeNext,moduleResolution:ts.ModuleResolutionKind.NodeNext,types:[],lib:['lib.es2022.d.ts','lib.dom.d.ts']};
   const host=ts.createCompilerHost(options),original=host.getSourceFile.bind(host);
-  host.getSourceFile=(name,version,...args)=>name===filename?ts.createSourceFile(name,source,version,true):original(name,version,...args);
+  host.getSourceFile=(name,version,...args)=>{
+    const normalized=String(name).replace(/\\/g,'/');
+    return normalized===normalizedFilename?ts.createSourceFile(name,source,version,true):original(name,version,...args);
+  };
   const diagnostics=ts.getPreEmitDiagnostics(ts.createProgram([filename],options,host));
   assert.equal(diagnostics.length,0,ts.formatDiagnosticsWithColorAndContext(diagnostics,{getCurrentDirectory:()=>root,getCanonicalFileName:name=>name,getNewLine:()=> '\n'}));
 });

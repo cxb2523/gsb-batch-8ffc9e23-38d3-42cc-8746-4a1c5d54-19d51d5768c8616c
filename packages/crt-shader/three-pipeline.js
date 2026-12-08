@@ -81,7 +81,8 @@ export class CRTPipeline {
 
   setOptions(options = {}) {
     if (this.disposed) throw new Error('CRT pass has been disposed.');
-    const next = {...this.options, ...options};
+    const incoming = {...options};
+    const next = {...this.options, ...incoming};
     for (const key of Object.keys(next)) {
       if (!settingKeys.includes(key) && !['preset', 'inputResolution', 'mode', 'sourceVersion'].includes(key)) {
         throw new TypeError(`Unknown CRT option: ${key}`);
@@ -95,7 +96,17 @@ export class CRTPipeline {
     const mode = next.mode ?? 'crt';
     if (!['crt', 'pixelated', 'original'].includes(mode)) throw new RangeError(`Unknown CRT mode: ${mode}`);
     validateSourceVersion(next.sourceVersion);
-    const overrides = Object.fromEntries(settingKeys.filter(key => next[key] !== undefined).map(key => [key, next[key]]));
+    // Incremental calls that omit a preset (or only switch preset without effect
+    // keys) accumulate onto the previous option bag — the documented patch
+    // contract, including "preset changes preserve numeric overrides". A call
+    // that names a preset AND supplies effect keys submits a whole parameter
+    // combination: re-anchor the effect set to that preset so keys absent from
+    // THIS call return to preset defaults instead of leaking from an earlier
+    // partial combination, and switching combos always matches a cold start.
+    const incomingEffectKeys = settingKeys.filter(key => incoming[key] !== undefined);
+    const anchorsPreset = Object.hasOwn(incoming, 'preset') && incoming.preset !== undefined && incomingEffectKeys.length > 0;
+    const overrideSource = anchorsPreset ? incoming : next;
+    const overrides = Object.fromEntries(settingKeys.filter(key => overrideSource[key] !== undefined).map(key => [key, overrideSource[key]]));
     const settings = resolveSettings(next.preset ?? 'reference', overrides);
     this.options = next;
     this.settings = settings;

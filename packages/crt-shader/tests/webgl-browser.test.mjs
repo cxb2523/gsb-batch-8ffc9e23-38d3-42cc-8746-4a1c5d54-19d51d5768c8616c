@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {build} from 'esbuild';
 import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
 import {chromium, firefox, webkit} from 'playwright';
 
 test('borrowed WebGL pipeline preserves pixels, stage invalidation, state and ownership', async () => {
-  const bundle = await build({entryPoints:[new URL('./webgl-fixture.js', import.meta.url).pathname],bundle:true,write:false,format:'esm',
+  const bundle = await build({entryPoints:[fileURLToPath(new URL('./webgl-fixture.js', import.meta.url))],bundle:true,write:false,format:'esm',
     plugins:[{name:'executor-fault',setup(build){
       build.onLoad({filter:/reconstruction\.js$/},async ({path})=>({loader:'js',contents:(await readFile(path,'utf8'))
         .replace('stage === 0 ? 1 : 3','stage === 0 && !window.executorFault ? 1 : 3')}));

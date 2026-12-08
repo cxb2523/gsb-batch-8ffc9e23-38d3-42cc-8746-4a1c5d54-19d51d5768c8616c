@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { join, basename } from 'node:path';
 import { before, after, test } from 'node:test';
 
 const require = createRequire(import.meta.url);
@@ -35,7 +35,7 @@ before(async () => {
       }));
     } }],
   });
-  files = new Map(result.outputFiles.map(file => [file.path.split('/').at(-1), file.text]));
+  files = new Map(result.outputFiles.map(file => [basename(file.path), file.text]));
   html = (await readFile(new URL('../index.html', import.meta.url), 'utf8'))
     .replace('/src/main.js', '/main.js')
     .replace('</head>', '<link rel="stylesheet" href="/main.css"></head>');
