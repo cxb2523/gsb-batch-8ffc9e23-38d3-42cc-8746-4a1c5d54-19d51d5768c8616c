@@ -309,6 +309,15 @@ export function parsePsd(buffer: ArrayBuffer, engine?: CanvasEngine): PsdDocumen
   }
 
   if (engine) {
+    // Replacing the whole document invalidates any in-flight floating
+    // selection whose owner layer id belongs to the old stack. Drop the
+    // transient before swapping layers so the overlay / canonical composite
+    // cannot redraw stale floating pixels over the opened PSD (residue) or
+    // commit them onto a layer that no longer exists.
+    if (typeof engine.getSelectionTool === 'function') {
+      engine.getSelectionTool()?.cancelFloating(engine);
+    }
+
     engine.width = psd.width;
     engine.height = psd.height;
     if (engine.displayCanvas) {

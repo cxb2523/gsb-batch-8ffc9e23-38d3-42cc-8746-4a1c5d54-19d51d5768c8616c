@@ -171,9 +171,9 @@ export class CanvasDrawer {
         NotificationManager.info(`Layer "${active.name}" is locked.`);
         return;
       }
-      active.clear();
-      engine.render();
-      engine.commitHistory();
+      // Engine clears pixels, reconciles any floating selection owned by the
+      // layer, renders and records one history entry atomically.
+      engine.clearActiveLayer();
       NotificationManager.info(`Cleared active layer "${active.name}".`);
       this.close();
     });

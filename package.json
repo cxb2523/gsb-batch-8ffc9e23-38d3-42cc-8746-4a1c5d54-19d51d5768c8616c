@@ -10,7 +10,10 @@
     "build": "tsc --noEmit && vite build && esbuild server/index.mjs --bundle --minify --platform=node --target=node20 --format=esm --banner:js=\"import { createRequire as __bundleRequire } from 'node:module'; const require = __bundleRequire(import.meta.url);\" --outfile=dist/server.mjs",
     "preview": "vite preview",
     "start": "node dist/server.mjs",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "probe": "node --expose-gc scripts/stress-repeat.mjs",
+    "probe:multi": "bash scripts/run-multi-round-probe.sh 3",
+    "probe:canvas": "node scripts/real-canvas-crosscheck.mjs"
   },
   "keywords": [
     "antigravity",

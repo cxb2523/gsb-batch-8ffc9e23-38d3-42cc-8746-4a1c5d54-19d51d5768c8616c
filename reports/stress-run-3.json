@@ -1,0 +1,724 @@
+{
+  "startedAt": "2026-12-08T20:56:40.674Z",
+  "finishedAt": "2026-12-08T20:56:52.756Z",
+  "node": "v24.19.0",
+  "platform": "win32",
+  "gitSha": "97fb618",
+  "opts": {
+    "rounds": 8,
+    "moveSteps": 240,
+    "marathonCycles": 300,
+    "size": 128,
+    "timingRepeats": 31,
+    "out": "reports/stress-run-3.json"
+  },
+  "budgets": {
+    "timeRatioMax": 1.3,
+    "historyUpperBoundBytes": 23592960,
+    "marathonHistoryBoundBytes": 31457280,
+    "growthSlopeTolerancePerRound": 18350.08
+  },
+  "summary": {
+    "timeRatio": 1.0783964019849994,
+    "marathonTimeRatio": 1.020452324445167,
+    "hashes": [
+      "442f7c19",
+      "442f7c19",
+      "442f7c19",
+      "442f7c19",
+      "442f7c19",
+      "442f7c19",
+      "442f7c19",
+      "442f7c19"
+    ],
+    "pixelsIdentical": true,
+    "allParityClean": true,
+    "historyBytes": [
+      917504,
+      917504,
+      917504,
+      917504,
+      917504,
+      917504,
+      917504,
+      917504
+    ],
+    "heapBytes": [
+      28024984,
+      28035336,
+      28072328,
+      28347616,
+      28104176,
+      28107168,
+      28112664,
+      28123992
+    ],
+    "rssBytes": [
+      189214720,
+      189804544,
+      189157376,
+      188989440,
+      188952576,
+      189005824,
+      189489152,
+      189304832
+    ],
+    "historySlope": 0,
+    "heapSlope": 11199.714285714286,
+    "rssSlope": -17115.428571428572,
+    "marathonHistoryMaxBytes": 2621440,
+    "marathonHistorySlope": 0,
+    "marathonFinalHash": "2f076857",
+    "marathonViolations": [],
+    "checks": {
+      "A4 last/first round composite time ratio <= 1.30": true,
+      "A4 marathon last/first composite ratio <= 1.30": true,
+      "A5 per-round history bytes within fixed bound": true,
+      "A5 per-round history no linear growth (slope <= 2% mean/round)": true,
+      "A5 process heap no linear growth across rounds": true,
+      "A5 marathon history bytes bounded": true,
+      "A5 marathon history no linear growth": true,
+      "A6 all round pixel hashes equal round 0": true,
+      "A1/A2 screen-vs-export parity clean every round": true,
+      "A1/A2 marathon parity clean": true,
+      "A5 history state cap never exceeded (30)": true
+    },
+    "pass": true
+  },
+  "rounds": [
+    {
+      "round": 0,
+      "hash": "442f7c19",
+      "compositeMedianMs": 1.289600000000064,
+      "compositeMinMs": 1.2279999999996107,
+      "compositeMaxMs": 1.5059000000001106,
+      "history": {
+        "states": 9,
+        "currentIndex": 8,
+        "snapshotCanvases": 29,
+        "referencedBytes": 1900544,
+        "uniqueBytes": 917504
+      },
+      "heapAfter": {
+        "heapUsed": 28024984,
+        "heapTotal": 98820096,
+        "rss": 189214720,
+        "external": 56496148,
+        "arrayBuffers": 33382203
+      },
+      "heapDelta": -102648,
+      "violations": [],
+      "undos": 8,
+      "redos": 8
+    },
+    {
+      "round": 1,
+      "hash": "442f7c19",
+      "compositeMedianMs": 1.318699999999808,
+      "compositeMinMs": 1.2597000000000662,
+      "compositeMaxMs": 1.502100000000155,
+      "history": {
+        "states": 9,
+        "currentIndex": 8,
+        "snapshotCanvases": 29,
+        "referencedBytes": 1900544,
+        "uniqueBytes": 917504
+      },
+      "heapAfter": {
+        "heapUsed": 28035336,
+        "heapTotal": 98820096,
+        "rss": 189804544,
+        "external": 56561684,
+        "arrayBuffers": 33370939
+      },
+      "heapDelta": 21968,
+      "violations": [],
+      "undos": 8,
+      "redos": 8
+    },
+    {
+      "round": 2,
+      "hash": "442f7c19",
+      "compositeMedianMs": 1.2928000000001703,
+      "compositeMinMs": 1.2369999999996253,
+      "compositeMaxMs": 1.4562999999998283,
+      "history": {
+        "states": 9,
+        "currentIndex": 8,
+        "snapshotCanvases": 29,
+        "referencedBytes": 1900544,
+        "uniqueBytes": 917504
+      },
+      "heapAfter": {
+        "heapUsed": 28072328,
+        "heapTotal": 98820096,
+        "rss": 189157376,
+        "external": 56627220,
+        "arrayBuffers": 33125403
+      },
+      "heapDelta": 44944,
+      "violations": [],
+      "undos": 8,
+      "redos": 8
+    },
+    {
+      "round": 3,
+      "hash": "442f7c19",
+      "compositeMedianMs": 1.291700000000219,
+      "compositeMinMs": 1.2384000000001834,
+      "compositeMaxMs": 1.4224999999996726,
+      "history": {
+        "states": 9,
+        "currentIndex": 8,
+        "snapshotCanvases": 29,
+        "referencedBytes": 1900544,
+        "uniqueBytes": 917504
+      },
+      "heapAfter": {
+        "heapUsed": 28347616,
+        "heapTotal": 98820096,
+        "rss": 188989440,
+        "external": 56692756,
+        "arrayBuffers": 33190939
+      },
+      "heapDelta": 291416,
+      "violations": [],
+      "undos": 8,
+      "redos": 8
+    },
+    {
+      "round": 4,
+      "hash": "442f7c19",
+      "compositeMedianMs": 1.2923000000000684,
+      "compositeMinMs": 1.2367999999996755,
+      "compositeMaxMs": 1.4784999999997126,
+      "history": {
+        "states": 9,
+        "currentIndex": 8,
+        "snapshotCanvases": 29,
+        "referencedBytes": 1900544,
+        "uniqueBytes": 917504
+      },
+      "heapAfter": {
+        "heapUsed": 28104176,
+        "heapTotal": 98820096,
+        "rss": 188952576,
+        "external": 56758292,
+        "arrayBuffers": 33256475
+      },
+      "heapDelta": -226072,
+      "violations": [],
+      "undos": 8,
+      "redos": 8
+    },
+    {
+      "round": 5,
+      "hash": "442f7c19",
+      "compositeMedianMs": 1.354200000000219,
+      "compositeMinMs": 1.2408000000000357,
+      "compositeMaxMs": 1.6586999999999534,
+      "history": {
+        "states": 9,
+        "currentIndex": 8,
+        "snapshotCanvases": 29,
+        "referencedBytes": 1900544,
+        "uniqueBytes": 917504
+      },
+      "heapAfter": {
+        "heapUsed": 28107168,
+        "heapTotal": 98820096,
+        "rss": 189005824,
+        "external": 56823828,
+        "arrayBuffers": 33322011
+      },
+      "heapDelta": 19160,
+      "violations": [],
+      "undos": 8,
+      "redos": 8
+    },
+    {
+      "round": 6,
+      "hash": "442f7c19",
+      "compositeMedianMs": 1.435399999999845,
+      "compositeMinMs": 1.2605000000003201,
+      "compositeMaxMs": 1.677900000000136,
+      "history": {
+        "states": 9,
+        "currentIndex": 8,
+        "snapshotCanvases": 29,
+        "referencedBytes": 1900544,
+        "uniqueBytes": 917504
+      },
+      "heapAfter": {
+        "heapUsed": 28112664,
+        "heapTotal": 98820096,
+        "rss": 189489152,
+        "external": 56889364,
+        "arrayBuffers": 33775419
+      },
+      "heapDelta": 21840,
+      "violations": [],
+      "undos": 8,
+      "redos": 8
+    },
+    {
+      "round": 7,
+      "hash": "442f7c19",
+      "compositeMedianMs": 1.3906999999999243,
+      "compositeMinMs": 1.2440999999998894,
+      "compositeMaxMs": 1.551300000000083,
+      "history": {
+        "states": 9,
+        "currentIndex": 8,
+        "snapshotCanvases": 29,
+        "referencedBytes": 1900544,
+        "uniqueBytes": 917504
+      },
+      "heapAfter": {
+        "heapUsed": 28123992,
+        "heapTotal": 98820096,
+        "rss": 189304832,
+        "external": 56954900,
+        "arrayBuffers": 33633083
+      },
+      "heapDelta": 21360,
+      "violations": [],
+      "undos": 8,
+      "redos": 8
+    }
+  ],
+  "marathon": {
+    "cycles": 300,
+    "samples": [
+      {
+        "cycle": 9,
+        "medianMs": 1.4326000000000931,
+        "minMs": 1.2821999999996478,
+        "maxMs": 1.4792999999999665,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 28763640
+      },
+      {
+        "cycle": 19,
+        "medianMs": 1.4288000000001375,
+        "minMs": 1.3841999999999643,
+        "maxMs": 1.637499999999818,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 28985920
+      },
+      {
+        "cycle": 29,
+        "medianMs": 1.4384000000000015,
+        "minMs": 1.2534999999998035,
+        "maxMs": 1.494300000000294,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 28612720
+      },
+      {
+        "cycle": 39,
+        "medianMs": 1.4062999999996464,
+        "minMs": 1.2806999999993423,
+        "maxMs": 1.5763999999999214,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 27051872
+      },
+      {
+        "cycle": 49,
+        "medianMs": 1.4463999999998123,
+        "minMs": 1.4104999999999563,
+        "maxMs": 1.5783000000001266,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26235768
+      },
+      {
+        "cycle": 59,
+        "medianMs": 1.309200000000601,
+        "minMs": 1.2401999999992768,
+        "maxMs": 1.5816999999997279,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26411616
+      },
+      {
+        "cycle": 69,
+        "medianMs": 1.4351999999998952,
+        "minMs": 1.397000000000844,
+        "maxMs": 1.509200000000419,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26773616
+      },
+      {
+        "cycle": 79,
+        "medianMs": 1.4426999999996042,
+        "minMs": 1.2557999999999083,
+        "maxMs": 1.7662000000000262,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26179024
+      },
+      {
+        "cycle": 89,
+        "medianMs": 1.2705999999998312,
+        "minMs": 1.2555999999995038,
+        "maxMs": 1.406500000000051,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26404072
+      },
+      {
+        "cycle": 99,
+        "medianMs": 1.402100000000246,
+        "minMs": 1.246900000000096,
+        "maxMs": 1.8833000000004176,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26644760
+      },
+      {
+        "cycle": 109,
+        "medianMs": 1.4172000000007756,
+        "minMs": 1.3869000000004235,
+        "maxMs": 1.4571999999998297,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26279192
+      },
+      {
+        "cycle": 119,
+        "medianMs": 1.4471999999996115,
+        "minMs": 1.3746000000001004,
+        "maxMs": 1.6703000000006796,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26493800
+      },
+      {
+        "cycle": 129,
+        "medianMs": 1.541200000000572,
+        "minMs": 1.4364000000005035,
+        "maxMs": 4.23949999999968,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26172656
+      },
+      {
+        "cycle": 139,
+        "medianMs": 1.4501000000000204,
+        "minMs": 1.2786999999998443,
+        "maxMs": 2.014600000000428,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26369080
+      },
+      {
+        "cycle": 149,
+        "medianMs": 1.4894999999996799,
+        "minMs": 1.3405999999995402,
+        "maxMs": 1.7372999999997774,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26601344
+      },
+      {
+        "cycle": 159,
+        "medianMs": 1.469599999998536,
+        "minMs": 1.35609999999906,
+        "maxMs": 1.5907999999999447,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26841944
+      },
+      {
+        "cycle": 169,
+        "medianMs": 1.4561999999987165,
+        "minMs": 1.4011000000009517,
+        "maxMs": 1.6602999999995518,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26322944
+      },
+      {
+        "cycle": 179,
+        "medianMs": 1.3469999999997526,
+        "minMs": 1.3057000000007974,
+        "maxMs": 1.7947999999996682,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26566456
+      },
+      {
+        "cycle": 189,
+        "medianMs": 1.4596000000001368,
+        "minMs": 1.342000000000553,
+        "maxMs": 1.6958000000013271,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26789168
+      },
+      {
+        "cycle": 199,
+        "medianMs": 1.4184000000004744,
+        "minMs": 1.2538000000004104,
+        "maxMs": 1.5504999999993743,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26297144
+      },
+      {
+        "cycle": 209,
+        "medianMs": 1.3670000000001892,
+        "minMs": 1.3326999999990221,
+        "maxMs": 1.4945999999999913,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26519536
+      },
+      {
+        "cycle": 219,
+        "medianMs": 1.4593000000004395,
+        "minMs": 1.4187000000001717,
+        "maxMs": 1.8647000000000844,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26760824
+      },
+      {
+        "cycle": 229,
+        "medianMs": 1.1815000000005966,
+        "minMs": 1.1328000000012253,
+        "maxMs": 1.6132999999990716,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26276432
+      },
+      {
+        "cycle": 239,
+        "medianMs": 1.3711000000002969,
+        "minMs": 1.3194000000003143,
+        "maxMs": 1.6325999999990017,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26511528
+      },
+      {
+        "cycle": 249,
+        "medianMs": 1.2872999999999593,
+        "minMs": 1.2541000000001077,
+        "maxMs": 1.6330000000016298,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26755544
+      },
+      {
+        "cycle": 259,
+        "medianMs": 1.4675999999999476,
+        "minMs": 1.424300000000585,
+        "maxMs": 1.5547999999998865,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26381296
+      },
+      {
+        "cycle": 269,
+        "medianMs": 1.3536999999996624,
+        "minMs": 1.21520000000055,
+        "maxMs": 1.4194000000006781,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26604016
+      },
+      {
+        "cycle": 279,
+        "medianMs": 1.364400000000387,
+        "minMs": 1.325699999999415,
+        "maxMs": 1.920799999999872,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26249928
+      },
+      {
+        "cycle": 289,
+        "medianMs": 1.3213999999989028,
+        "minMs": 1.160200000000259,
+        "maxMs": 1.4169000000001688,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26481616
+      },
+      {
+        "cycle": 299,
+        "medianMs": 1.4619000000002416,
+        "minMs": 1.4279999999998836,
+        "maxMs": 1.5262000000002445,
+        "history": {
+          "states": 30,
+          "currentIndex": 29,
+          "snapshotCanvases": 97,
+          "referencedBytes": 6356992,
+          "uniqueBytes": 2621440
+        },
+        "heapUsed": 26690168
+      }
+    ],
+    "violations": [],
+    "finalHash": "2f076857",
+    "history": {
+      "states": 30,
+      "currentIndex": 29,
+      "snapshotCanvases": 97,
+      "referencedBytes": 6356992,
+      "uniqueBytes": 2621440
+    }
+  }
+}

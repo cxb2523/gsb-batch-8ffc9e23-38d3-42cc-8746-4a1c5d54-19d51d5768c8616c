@@ -489,9 +489,9 @@ export class Header {
         NotificationManager.info(`Layer "${active.name}" is locked.`);
         return;
       }
-      active.clear();
-      this.engine.render();
-      this.engine.commitHistory();
+      // Atomic engine path: clears pixels, reconciles a floating selection
+      // owned by the layer, renders and records one history entry.
+      this.engine.clearActiveLayer();
       NotificationManager.info(`Cleared active layer "${active.name}"`);
     };
 

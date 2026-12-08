@@ -33,6 +33,18 @@ export class SelectionTool extends BaseTool {
   private moveStartPt: Point | null = null;
   private floatingCanvas: HTMLCanvasElement | null = null;
   private floatingPos: Point | null = null;
+  // Origin the floating pixels were lifted from. `floatingPos` tracks the
+  // current (mutable) position while dragging; the origin is needed so a hard
+  // cancel can restore the lifted pixels instead of leaving a hole.
+  private floatingOrigin: Point | null = null;
+  // True when the floating image was lifted out of an existing layer (the
+  // layer already has a hole at floatingOrigin). Pasted floaters never
+  // modified any layer and must be dropped on cancel, not painted back.
+  private floatingLifted = false;
+  // Id of the Layer that owns the floating pixels (lift source or paste
+  // target). The floating pass is a top compositor pass, but commit/cancel
+  // must return the pixels to THIS layer even if the active index changed.
+  public floatingSourceId: string | null = null;
   private animFrameId: number | null = null;
   private dashOffset = 0;
   private activeEngine: CanvasEngine | null = null;
@@ -234,32 +246,77 @@ export class SelectionTool extends BaseTool {
     layer.markDirty();
 
     this.floatingPos = { x: this.selection.x, y: this.selection.y };
+    this.floatingOrigin = { x: this.selection.x, y: this.selection.y };
+    this.floatingLifted = true;
+    this.floatingSourceId = layer.id;
+  }
+
+  /**
+   * Resolve the layer that owns the in-flight floating pixels. Ownership is
+   * tracked by layer id so moving the active-layer selection while the
+   * floating is live never commits onto the wrong layer. When the owner has
+   * been removed the caller decides whether to drop the transient.
+   */
+  public resolveFloatingOwner(engine: CanvasEngine, allowActiveFallback = true): Layer | null {
+    if (this.floatingSourceId) {
+      const owned = engine.layers.find((layer) => layer.id === this.floatingSourceId);
+      if (owned) return owned;
+      if (!allowActiveFallback) return null;
+    }
+    return engine.getActiveLayer();
+  }
+
+  /** Release only the floating image references (marquee rectangle may stay). */
+  private clearFloatingImage(): void {
+    this.floatingCanvas = null;
+    this.floatingPos = null;
+    this.floatingOrigin = null;
+    this.floatingLifted = false;
+    this.floatingSourceId = null;
+    this.isMoving = false;
+    this.moveStartPt = null;
   }
 
   public commitFloating(engine: CanvasEngine): void {
     if (!this.floatingCanvas || !this.selection) return;
 
-    const layer = this.getWritableActiveLayer(engine);
-    if (!layer) return;
+    const layer = this.resolveFloatingOwner(engine);
+    if (!layer) {
+      // No home for the floating pixels (owner layer was removed through a
+      // path that did not reconcile the selection): drop the transient so it
+      // cannot be redrawn over a detached/unknown layer.
+      this.cancelFloating(engine);
+      return;
+    }
 
+    const x = Math.round(this.selection.x);
+    const y = Math.round(this.selection.y);
+
+    // Bake the floating pixels back into their owner layer at the current
+    // integer position with plain source-over. While floating, the canonical
+    // preview draws the same pixels as a top identity pass; after commit they
+    // become ordinary owner-layer pixels and participate in that layer's own
+    // opacity/blend on every later composite.
     layer.ctx.save();
-    layer.ctx.drawImage(this.floatingCanvas, this.selection.x, this.selection.y);
+    layer.ctx.globalAlpha = 1;
+    layer.ctx.globalCompositeOperation = 'source-over';
+    layer.ctx.drawImage(this.floatingCanvas, x, y);
     layer.ctx.restore();
     layer.markDirty();
 
-    this.floatingCanvas = null;
-    this.floatingPos = null;
+    this.clearFloatingImage();
 
     engine.render();
     engine.commitHistory();
   }
 
   public cut(engine: CanvasEngine): void {
-    const layer = this.getWritableActiveLayer(engine);
-    if (!layer) return;
     if (!this.selection || this.selection.width <= 0 || this.selection.height <= 0) return;
 
     if (this.floatingCanvas) {
+      // Cutting a live floating removes the transient pixels; the lifted hole
+      // already exists in the owner layer, so no active-layer writability
+      // check is required (the floating may be owned by a non-active layer).
       const fCtx = this.floatingCanvas.getContext('2d');
       if (!fCtx) {
         throw new Error('Failed to obtain 2D context from floating selection canvas during cut.');
@@ -267,9 +324,10 @@ export class SelectionTool extends BaseTool {
       SelectionTool.clipboardData = fCtx.getImageData(
         0, 0, this.floatingCanvas.width, this.floatingCanvas.height
       );
-      this.floatingCanvas = null;
-      this.floatingPos = null;
+      this.clearFloatingImage();
     } else {
+      const layer = this.getWritableActiveLayer(engine);
+      if (!layer) return;
       const imgData = layer.ctx.getImageData(
         this.selection.x, this.selection.y, this.selection.width, this.selection.height
       );
@@ -285,6 +343,8 @@ export class SelectionTool extends BaseTool {
     this.selection = null;
     this.isSelecting = false;
     this.isMoving = false;
+    this.startPt = null;
+    this.moveStartPt = null;
     this.stopMarchingAnts();
     engine.notifySelectionChange(null);
 
@@ -352,9 +412,31 @@ export class SelectionTool extends BaseTool {
     return Boolean(this.floatingCanvas);
   }
 
+  /**
+   * Hard-discard the in-flight floating selection.
+   *
+   * For a selection that was lifted out of a layer, the lifted pixels are
+   * restored to their ORIGINAL lift position so cancelling never leaves a
+   * hole or loses content (callers that immediately restore a history state
+   * overwrite the layer anyway). Pasted floaters never touched a layer and
+   * are simply dropped. If the owner layer no longer exists (e.g. it was
+   * deleted), the transient is dropped with it.
+   */
   public cancelFloating(engine: CanvasEngine): void {
-    this.floatingCanvas = null;
-    this.floatingPos = null;
+    if (this.floatingCanvas && this.floatingLifted && this.floatingOrigin && this.floatingSourceId) {
+      const owner = engine.layers.find((layer) => layer.id === this.floatingSourceId) ?? null;
+      if (owner) {
+        const origin = this.floatingOrigin;
+        owner.ctx.save();
+        owner.ctx.globalAlpha = 1;
+        owner.ctx.globalCompositeOperation = 'source-over';
+        owner.ctx.drawImage(this.floatingCanvas, origin.x, origin.y);
+        owner.ctx.restore();
+        owner.markDirty();
+      }
+    }
+
+    this.clearFloatingImage();
     this.selection = null;
     this.isSelecting = false;
     this.isMoving = false;
@@ -363,6 +445,22 @@ export class SelectionTool extends BaseTool {
     this.stopMarchingAnts();
     engine.notifySelectionChange(null);
     engine.overlayCtx.clearRect(0, 0, engine.width, engine.height);
+  }
+
+  /**
+   * Drop only the floating image while keeping the marquee rectangle and the
+   * selection state. Structural operations such as Merge Down bake the
+   * floating pixels into a layer themselves and then call this so the overlay
+   * / canonical top pass cannot paint the same pixels a second time.
+   */
+  public detachFloatingImage(): void {
+    this.clearFloatingImage();
+  }
+
+  /** Stop the marching-ants loop and release the engine back-reference. */
+  public dispose(): void {
+    this.stopMarchingAnts();
+    this.activeEngine = null;
   }
 
   public pasteCanvas(
@@ -388,6 +486,11 @@ export class SelectionTool extends BaseTool {
     this.activeEngine = engine;
     this.floatingCanvas = floating;
     this.floatingPos = { x, y };
+    // A pasted floater is new pixels that were never lifted from `layer`;
+    // cancel must drop it rather than painting it back.
+    this.floatingOrigin = { x, y };
+    this.floatingLifted = false;
+    this.floatingSourceId = layer.id;
     this.selection = {
       x,
       y,
@@ -420,13 +523,16 @@ export class SelectionTool extends BaseTool {
   }
 
   public deleteSelection(engine: CanvasEngine): void {
-    const layer = this.getWritableActiveLayer(engine);
-    if (!layer || !this.selection) return;
+    if (!this.selection || this.selection.width <= 0 || this.selection.height <= 0) return;
 
     if (this.floatingCanvas) {
-      this.floatingCanvas = null;
-      this.floatingPos = null;
+      // Deleting a live floating selection removes the transient pixels.
+      // For a lifted floater the source hole in the owner is the deleted
+      // region; for a pasted floater nothing was baked into the layer.
+      this.clearFloatingImage();
     } else {
+      const layer = this.getWritableActiveLayer(engine);
+      if (!layer) return;
       layer.ctx.clearRect(this.selection.x, this.selection.y, this.selection.width, this.selection.height);
       layer.markDirty();
     }
@@ -434,6 +540,8 @@ export class SelectionTool extends BaseTool {
     this.selection = null;
     this.isSelecting = false;
     this.isMoving = false;
+    this.startPt = null;
+    this.moveStartPt = null;
     this.stopMarchingAnts();
     engine.notifySelectionChange(null);
 
@@ -443,12 +551,14 @@ export class SelectionTool extends BaseTool {
   }
 
   public deselect(engine: CanvasEngine): void {
+    // Deselect (tool switch, Esc, the Deselect button) COMMITS a live
+    // floating move/paste onto its owner layer: the content is preserved at
+    // its current position and becomes undoable as one history entry.
     if (this.floatingCanvas) {
       this.commitFloating(engine);
     }
     this.selection = null;
-    this.floatingCanvas = null;
-    this.floatingPos = null;
+    this.clearFloatingImage();
     this.isSelecting = false;
     this.isMoving = false;
     this.startPt = null;
@@ -460,7 +570,14 @@ export class SelectionTool extends BaseTool {
 
   public renderOverlay(_engine: CanvasEngine, ctx: CanvasRenderingContext2D): void {
     if (this.floatingCanvas && this.selection) {
+      // The overlay canvas is stacked above the display canvas by the DOM, so
+      // the floating pixels are the TOP identity pass of the on-screen
+      // preview. Keep this exactly matching CanvasEngine.drawFloatingPassTo so
+      // screen stacking and canonical export are pixel-identical regardless
+      // of the owner layer's opacity/blend mode.
       ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
       ctx.drawImage(this.floatingCanvas, this.selection.x, this.selection.y);
       ctx.restore();
     }

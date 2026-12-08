@@ -70,6 +70,14 @@ export class CanvasEngine {
   private toolChangeListeners = new Set<(toolOrId: any) => void>();
   private selectionChangeListeners = new Set<(rect: SelectionRect | null) => void>();
 
+  // Global listeners / observers registered by this engine so dispose() can
+  // release them. The app creates one engine for its lifetime; repeated
+  // headless/probe instantiations rely on dispose() to avoid retaining whole
+  // engines (and their canvas histories) through the shared window.
+  private windowListeners: Array<{ type: string; handler: EventListener }> = [];
+  private resizeObserver: ResizeObserver | null = null;
+  private disposed = false;
+
   constructor(container: HTMLElement, width = 800, height = 600) {
     if (!container) {
       throw new Error('CanvasEngine requires a valid container HTMLElement.');
@@ -254,6 +262,11 @@ export class CanvasEngine {
   }
 
   public initDefaultDocument(): void {
+    // A fresh document has no relationship to any in-flight selection from a
+    // previous document; drop its floating pixels so they cannot be redrawn
+    // over the new canvas or committed onto the wrong layer.
+    this.discardSelectionTransient();
+
     this.layers = [];
     const baseLayer = new Layer(this.width, this.height, 'Layer 1');
     baseLayer.fill('#FFFFFF');
@@ -274,6 +287,8 @@ export class CanvasEngine {
       throw new Error('Document state requires at least one layer.');
     }
 
+    this.discardSelectionTransient();
+
     this.width = width;
     this.height = height;
     this.layers = newLayers;
@@ -285,6 +300,17 @@ export class CanvasEngine {
     this.render();
     this.fitToViewport();
     this.notifyLayerChange();
+  }
+
+  /** The registered SelectionTool instance backing marquees/floating pixels. */
+  public getSelectionTool(): SelectionTool | null {
+    const tool = this.tools.get('select');
+    return tool instanceof SelectionTool ? tool : null;
+  }
+
+  /** Drop any uncommitted floating/marquee state without baking pixels. */
+  private discardSelectionTransient(): void {
+    this.getSelectionTool()?.cancelFloating(this);
   }
 
   public getActiveLayer(): Layer | null {
@@ -381,9 +407,37 @@ export class CanvasEngine {
     if (index < 0 || index >= this.layers.length) {
       return;
     }
+    const removed = this.layers[index];
     this.layers.splice(index, 1);
     this.activeLayerIndex = Math.max(0, Math.min(this.activeLayerIndex, this.layers.length - 1));
 
+    // If the layer that owns the in-flight floating selection is removed, the
+    // floating pixels have no home. cancelFloating() sees the owner id is no
+    // longer in the stack and drops the transient instead of painting it onto
+    // an unrelated surviving layer. Floating owned by another layer survives.
+    const selectTool = this.getSelectionTool();
+    if (selectTool?.hasFloatingSelection() && selectTool.floatingSourceId === removed.id) {
+      selectTool.cancelFloating(this);
+    }
+
+    this.render();
+    this.commitHistory();
+  }
+
+  /** Clear the active layer's pixels atomically, reconciling its floating selection. */
+  public clearActiveLayer(): void {
+    const layer = this.getActiveLayer();
+    if (!layer) return;
+    if (layer.locked) return;
+
+    const selectTool = this.getSelectionTool();
+    if (selectTool?.hasFloatingSelection() && selectTool.floatingSourceId === layer.id) {
+      // The layer is being emptied: discard the floating transient (a lifted
+      // floater's hole is cleared together with the rest of the layer).
+      selectTool.cancelFloating(this);
+    }
+
+    layer.clear();
     this.render();
     this.commitHistory();
   }
@@ -417,8 +471,30 @@ export class CanvasEngine {
     const upper = this.layers[index];
     const lower = this.layers[index - 1];
 
+    const selectTool = this.getSelectionTool();
+
+    // A live floating selection owned by the upper layer carries moved pixels
+    // that are not yet in upper.canvas. Bake them at their current position
+    // first so the merge carries the same content/position as the preview
+    // and canonical export; then detach the floating image so the top pass
+    // cannot paint the same pixels a second time after the merge.
+    if (selectTool?.hasFloatingSelection() && selectTool.floatingSourceId === upper.id) {
+      const floating = selectTool.getFloatingOverlay();
+      if (floating) {
+        upper.ctx.save();
+        upper.ctx.globalAlpha = 1;
+        upper.ctx.globalCompositeOperation = 'source-over';
+        upper.ctx.drawImage(floating.canvas, Math.round(floating.x), Math.round(floating.y));
+        upper.ctx.restore();
+        upper.markDirty();
+      }
+      selectTool.detachFloatingImage();
+    }
+
+    // Bake the upper layer into the lower one using exactly the effective
+    // opacity / blend the canonical compositor applies to this layer pair.
     lower.ctx.save();
-    lower.ctx.globalAlpha = upper.opacity;
+    lower.ctx.globalAlpha = Math.min(1.0, Math.max(0.0, upper.opacity));
     lower.ctx.globalCompositeOperation = upper.blendMode;
     lower.ctx.drawImage(upper.canvas, 0, 0);
     lower.ctx.restore();
@@ -432,6 +508,9 @@ export class CanvasEngine {
   }
 
   public flatten(): void {
+    // The canonical composite includes the live floating top pass using the
+    // exact same pixels as the on-screen two-canvas preview, so the flattened
+    // layer is pixel-identical to what the user sees (minus UI marching ants).
     const comp = this.getCompositeCanvas();
     const flatLayer = new Layer(this.width, this.height, 'Background');
     flatLayer.ctx.drawImage(comp, 0, 0);
@@ -439,6 +518,13 @@ export class CanvasEngine {
 
     this.layers = [flatLayer];
     this.activeLayerIndex = 0;
+
+    // Everything visible (including any floating content already baked into
+    // the composite) is now in the single Background layer. Drop the
+    // transient/marquee so the overlay and future canonical composites cannot
+    // redraw the selection on top of the flattened result (double image /
+    // residue) or commit it onto the new layer.
+    this.discardSelectionTransient();
 
     this.render();
     this.commitHistory();
@@ -502,30 +588,57 @@ export class CanvasEngine {
     this.applyTransform();
   }
 
-  private compositeLayersTo(ctx: CanvasRenderingContext2D, includeFloating = false): void {
-    const floating =
-      includeFloating && this.activeTool instanceof SelectionTool
-        ? this.activeTool.getFloatingOverlay()
-        : null;
-
-    for (let i = 0; i < this.layers.length; i++) {
-      const layer = this.layers[i];
+  /**
+   * Paint the layer stack bottom-to-top, applying each layer's visibility,
+   * opacity and blend mode exactly as the on-screen display canvas does.
+   * This is the single source of truth for the layer portion of every
+   * composite (display preview, canonical export, flatten, merge checks).
+   */
+  private drawLayerStackTo(ctx: CanvasRenderingContext2D): void {
+    for (const layer of this.layers) {
       if (!layer.visible) continue;
       ctx.save();
       ctx.globalAlpha = Math.min(1.0, Math.max(0.0, layer.opacity));
       ctx.globalCompositeOperation = layer.blendMode;
       ctx.drawImage(layer.canvas, 0, 0);
-      if (floating && i === this.activeLayerIndex) {
-        ctx.drawImage(floating.canvas, floating.x, floating.y);
-      }
       ctx.restore();
     }
   }
 
+  /**
+   * Paint the in-flight floating selection as the TOP identity pass.
+   *
+   * The live preview shows the floating pixels on the transparent overlay
+   * canvas, which the browser stacks over the display composite with plain
+   * source-over at full alpha. Every canonical output (PNG/PSD export,
+   * selection crop, flattened composite) uses this same pass so preview and
+   * export are pixel-identical regardless of the owner layer's opacity or
+   * blend mode, the active layer index, or the layer order.
+   */
+  private drawFloatingPassTo(ctx: CanvasRenderingContext2D): void {
+    const floating = this.getSelectionTool()?.getFloatingOverlay() ?? null;
+    if (!floating) return;
+    ctx.save();
+    ctx.globalAlpha = 1.0;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(floating.canvas, Math.round(floating.x), Math.round(floating.y));
+    ctx.restore();
+  }
+
+  private compositeLayersTo(ctx: CanvasRenderingContext2D, includeFloating = false): void {
+    this.drawLayerStackTo(ctx);
+    if (includeFloating) {
+      this.drawFloatingPassTo(ctx);
+    }
+  }
+
   public render(): void {
-    // Clear display canvas (checkerboard is rendered via CSS on .canvas-main)
+    // Clear display canvas (checkerboard is rendered via CSS on .canvas-main).
+    // The display canvas carries the committed layer stack only; the live
+    // floating selection is painted by renderOverlay() on the stacked overlay
+    // canvas with the same top identity pass used by getCompositeCanvas().
     this.displayCtx.clearRect(0, 0, this.width, this.height);
-    this.compositeLayersTo(this.displayCtx, false);
+    this.drawLayerStackTo(this.displayCtx);
     this.renderOverlay();
   }
 
@@ -536,6 +649,12 @@ export class CanvasEngine {
     }
   }
 
+  /**
+   * Produce the canonical full-document composite: the layer stack with all
+   * visibility/opacity/blend effects plus the live floating selection as the
+   * top pass. This is the pixels every export / flatten / parity check must
+   * agree with the on-screen preview.
+   */
   public getCompositeCanvas(): HTMLCanvasElement {
     const comp = document.createElement('canvas');
     comp.width = this.width;
@@ -555,8 +674,13 @@ export class CanvasEngine {
   }
 
   public undo(): void {
-    if (this.activeTool instanceof SelectionTool && this.activeTool.hasFloatingSelection()) {
-      this.activeTool.cancelFloating(this);
+    // A live floating selection is uncommitted transient state: the first
+    // Undo discards/cancels the pending move (restoring lifted pixels) and
+    // re-applies the current history tip rather than stepping the index. A
+    // second Undo then walks the committed history normally.
+    const selectTool = this.getSelectionTool();
+    if (selectTool && selectTool.hasFloatingSelection()) {
+      selectTool.cancelFloating(this);
       const current = this.history.history[this.history.currentIndex];
       if (current) {
         this.restoreHistoryState(current);
@@ -570,6 +694,10 @@ export class CanvasEngine {
   }
 
   public redo(): void {
+    // Redo operates on committed states. Any in-flight floating transient is
+    // discarded before restoring so it cannot be committed onto the layer
+    // objects that are about to be replaced or push a stray history entry.
+    this.getSelectionTool()?.cancelFloating(this);
     const state = this.history.redo();
     if (state) {
       this.restoreHistoryState(state);
@@ -577,7 +705,16 @@ export class CanvasEngine {
   }
 
   private restoreHistoryState(state: HistoryState): void {
-    this.activeTool?.deactivate(this);
+    // History restores committed snapshots. For the selection tool, cancel any
+    // in-flight floating state directly: calling deactivate() -> deselect() ->
+    // commitFloating() here would bake pixels into the OLD layer objects this
+    // restore is about to replace and call commitHistory(), corrupting the
+    // undo/redo chain. Other tools keep their deactivate() flush behavior.
+    if (this.activeTool instanceof SelectionTool) {
+      this.activeTool.cancelFloating(this);
+    } else {
+      this.activeTool?.deactivate(this);
+    }
 
     const prevWidth = this.width;
     const prevHeight = this.height;
@@ -713,16 +850,16 @@ export class CanvasEngine {
       }
     });
 
-    window.addEventListener('pointermove', (e: PointerEvent) => {
-      this.onPointerMove(e);
+    this.addWindowListener('pointermove', (e: Event) => {
+      this.onPointerMove(e as PointerEvent);
     });
 
-    window.addEventListener('pointerup', (e: PointerEvent) => {
-      this.onPointerUp(e);
+    this.addWindowListener('pointerup', (e: Event) => {
+      this.onPointerUp(e as PointerEvent);
     });
 
-    window.addEventListener('pointercancel', (e: PointerEvent) => {
-      this.onPointerUp(e);
+    this.addWindowListener('pointercancel', (e: Event) => {
+      this.onPointerUp(e as PointerEvent);
     });
 
     // Mouse wheel / trackpad scroll: smooth proportional zoom centered on cursor
@@ -748,8 +885,9 @@ export class CanvasEngine {
     );
 
     // Spacebar pan & Escape deselect
-    window.addEventListener('keydown', (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
+    this.addWindowListener('keydown', (e: Event) => {
+      const ke = e as KeyboardEvent;
+      const target = ke.target as HTMLElement | null;
       if (
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
@@ -760,8 +898,8 @@ export class CanvasEngine {
         return;
       }
 
-      if (e.code === 'Space') {
-        e.preventDefault();
+      if (ke.code === 'Space') {
+        ke.preventDefault();
         if (!this.isSpacePressed) {
           this.isSpacePressed = true;
           this.overlayCanvas.style.cursor = 'grab';
@@ -770,14 +908,15 @@ export class CanvasEngine {
         return;
       }
 
-      if (e.key === 'Escape' && this.activeTool instanceof SelectionTool) {
-        e.preventDefault();
+      if (ke.key === 'Escape' && this.activeTool instanceof SelectionTool) {
+        ke.preventDefault();
         this.activeTool.deselect(this);
       }
     });
 
-    window.addEventListener('keyup', (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
+    this.addWindowListener('keyup', (e: Event) => {
+      const ke = e as KeyboardEvent;
+      if (ke.code === 'Space') {
         this.isSpacePressed = false;
         if (!this.isPanning) {
           this.overlayCanvas.style.cursor = this.activeTool.cursor;
@@ -786,7 +925,7 @@ export class CanvasEngine {
       }
     });
 
-    window.addEventListener('blur', () => {
+    this.addWindowListener('blur', () => {
       this.isSpacePressed = false;
       if (!this.isPanning) {
         this.overlayCanvas.style.cursor = this.activeTool.cursor;
@@ -817,6 +956,43 @@ export class CanvasEngine {
         }
       });
       ro.observe(this.container);
+      this.resizeObserver = ro;
     }
+  }
+
+  private addWindowListener(type: string, handler: EventListener): void {
+    window.addEventListener(type, handler);
+    this.windowListeners.push({ type, handler });
+  }
+
+  /**
+   * Release global listeners, the resize observer, animation loops and
+   * subscriber references. The app owns one engine for its lifetime; headless
+   * probes that construct many engines in one process call this per round so
+   * disposed engines (and their history canvases) can be garbage collected
+   * instead of being retained by the shared window listener registry.
+   */
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
+    for (const { type, handler } of this.windowListeners) {
+      window.removeEventListener(type, handler);
+    }
+    this.windowListeners = [];
+
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
+
+    this.getSelectionTool()?.dispose();
+
+    this.layerChangeListeners.clear();
+    this.historyChangeListeners.clear();
+    this.zoomChangeListeners.clear();
+    this.colorChangeListeners.clear();
+    this.toolChangeListeners.clear();
+    this.selectionChangeListeners.clear();
   }
 }

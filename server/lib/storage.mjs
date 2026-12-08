@@ -161,16 +161,45 @@ function isWindowsBlockedPath(rawPath) {
   return BLOCKED_WINDOWS_ROOT_DIRS.includes(firstSegment);
 }
 
+// Lexical POSIX system-path check on the RAW input. On a Windows host,
+// path.resolve('/etc') prefixes the current drive (e.g. D:\etc), so the
+// resolved-path prefix loop below would miss POSIX-style paths supplied by
+// hosts or configs. Checking the raw lexical form on every platform keeps the
+// blocklist effective regardless of the host OS / current drive.
+function isPosixBlockedPath(rawPath) {
+  if (typeof rawPath !== 'string') return false;
+  // Windows drive paths (C:/... or C:\...) are handled by isWindowsBlockedPath.
+  if (/^[a-z]:[\\/]/i.test(rawPath)) {
+    return false;
+  }
+  const normalized = normalizeForPrefixCheck(rawPath).replace(/\/+$/, '') || '/';
+  if (normalized === '/') {
+    return true;
+  }
+  for (const prefix of BLOCKED_SYSTEM_PREFIXES) {
+    const lowerPrefix = normalizeForPrefixCheck(prefix).replace(/\/+$/, '');
+    if (normalized === lowerPrefix || normalized.startsWith(`${lowerPrefix}/`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isBlockedSystemPath(candidatePath, { rejectBareHome = false, homeDir = os.homedir() } = {}) {
   if (typeof candidatePath !== 'string' || !candidatePath.trim()) {
     return true;
   }
+  const trimmedCandidate = candidatePath.trim();
   // Check raw input first for cross-platform Windows paths (e.g. C:\Windows\System32)
-  if (isWindowsBlockedPath(candidatePath.trim())) {
+  if (isWindowsBlockedPath(trimmedCandidate)) {
+    return true;
+  }
+  // And for raw POSIX system paths (e.g. /etc, /ETC/passwd) on any host.
+  if (isPosixBlockedPath(trimmedCandidate)) {
     return true;
   }
 
-  const candidates = new Set([path.resolve(candidatePath)]);
+  const candidates = new Set([path.resolve(trimmedCandidate)]);
   try {
     if (fs.existsSync(candidatePath)) {
       candidates.add(fs.realpathSync(candidatePath));

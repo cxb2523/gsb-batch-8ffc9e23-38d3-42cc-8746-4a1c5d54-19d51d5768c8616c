@@ -258,10 +258,19 @@ export class AgentDock {
 
   private drawChipThumbnail(thumb: HTMLCanvasElement): void {
     const ctx = thumb.getContext?.('2d');
-    if (!ctx || !this.engine.displayCanvas) return;
+    if (!ctx) return;
     try {
       ctx.clearRect(0, 0, thumb.width, thumb.height);
-      ctx.drawImage(this.engine.displayCanvas, 0, 0, thumb.width, thumb.height);
+      // Use the canonical composite (layers + live floating selection) so the
+      // dock chip shows the same pixels as the main canvas preview and PNG
+      // export, instead of the layer-only display canvas with a lift hole.
+      const source =
+        typeof this.engine.getCompositeCanvas === 'function'
+          ? this.engine.getCompositeCanvas()
+          : this.engine.displayCanvas;
+      if (source) {
+        ctx.drawImage(source, 0, 0, thumb.width, thumb.height);
+      }
     } catch {
       // Skip thumbnail draw in mock/headless test DOMs without real 2D canvas
     }
