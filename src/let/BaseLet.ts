@@ -9,6 +9,7 @@ import type { PropertyFormat } from "../res/Format"
 import type { BufferState } from "../state/BufferState";
 import type { SamplerState } from "../state/SamplerState";
 import type { TextureState } from "../state/TextureState";
+import type { BaseTexture } from "../res/texture/BaseTexture";
 
 /**
  * @description
@@ -122,6 +123,18 @@ abstract class BaseLet {
      * @description
      */
     private gourpIDWithBindGroupLayoutDescriptorMap: Map<number, GPUBindGroupLayoutDescriptor>;
+
+    /**
+     * @description
+     *  textures referenced by this let, kept so the view version can be tracked.
+     */
+    protected trackedTextures: BaseTexture[] = [];
+
+    /**
+     * @description
+     *  textures referenced by this let (assigned through uniforms).
+     */
+    protected textureReferenceIDs: Set<number> = new Set();
 
     /**
      * @warning !!!
@@ -264,6 +277,7 @@ abstract class BaseLet {
                             } else {
                                 throw new Error(`[E][emitUniforms] ${this.debugLabel} unsupport resource type: ${t}, id: ${resourcID}`);
                             }
+                            this.trackTexture(texture);
                             const textureView = texture?.getGpuTextureView();
                             if (!textureView) {
                                 throw new Error(`[E][emitUniforms] ${this.debugLabel} missing texture view, id:${resourcID}`);
@@ -306,10 +320,58 @@ abstract class BaseLet {
             const bindGroup = this.context.getGpuDevice().createBindGroup(bindGroupDescriptor);
             this.slotBindGroupMap.set(bindGroupID, bindGroup);
         });
+        // remember the view/level set these bind groups were created against.
+        this.markTextureViewFresh();
     }
 
     /**
-     * @returns 
+     * @description
+     *  remember a texture this let binds, so its view/level changes can invalidate
+     *  this let's cached bind groups and bundles.
+     */
+    protected trackTexture = (texture: BaseTexture): void => {
+        const id = texture.getID();
+        if (this.textureReferenceIDs.has(id)) {
+            return;
+        }
+        this.textureReferenceIDs.add(id);
+        this.trackedTextures.push(texture);
+    }
+
+    /**
+     * @description
+     *  per-texture view version snapshot recorded when the cache was populated.
+     *  Comparing snapshots is overflow-proof: each texture must still hold the exact
+     *  version it had when cached, so any later change forces a rebuild.
+     */
+    protected cachedTextureViewSnapshot: number[] = [];
+
+    /**
+     * @description true when the cached bind groups / bundles were recorded against
+     *  an older texture view / mip level set and must be rebuilt.
+     */
+    protected hasTextureViewChanged = (): boolean => {
+        if (this.cachedTextureViewSnapshot.length !== this.trackedTextures.length) {
+            return true;
+        }
+        for (let i = 0; i < this.trackedTextures.length; i++) {
+            if (this.cachedTextureViewSnapshot[i] !== this.trackedTextures[i].ViewVersion) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @description mark the cached bind groups / bundles as recorded against the
+     *  current texture view / mip level set.
+     */
+    protected markTextureViewFresh = (): void => {
+        this.cachedTextureViewSnapshot = this.trackedTextures.map(t => t.ViewVersion);
+    }
+
+    /**
+     * @returns
      */
     getID = (): number => {
         return this.id;

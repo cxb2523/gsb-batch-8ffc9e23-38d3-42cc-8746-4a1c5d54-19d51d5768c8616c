@@ -80,7 +80,13 @@ class ComputeLet extends BaseLet {
         // uniform update support:
         // - uniform buffer update
         // - texture update
-        const bDirty = this.uniformHandler('recordingCommandStart', cEncoder, this.bufferState, this.textureState);
+        let bDirty: boolean = this.uniformHandler('recordingCommandStart', cEncoder, this.bufferState, this.textureState);
+
+        // A role switch / mip cursor move on any bound texture invalidates the cached
+        // bind groups; rebuild them before this pass so the first frame is already correct.
+        if (this.hasTextureViewChanged()) {
+            bDirty = true;
+        }
 
         const pEncoder = cEncoder.beginComputePass({
             label: `compute let.`,
@@ -92,8 +98,10 @@ class ComputeLet extends BaseLet {
         });
         pEncoder.setPipeline(this.computePipeline.getGpuComputePipeline());
 
-        //  
-        bDirty ? this.refreshSlotBindGroupMap({ cs: this.cs }) : null;
+        //
+        if (bDirty) {
+            this.refreshSlotBindGroupMap({ cs: this.cs });
+        }
 
         // uniform slot assign
         this.slotBindGroupMap.forEach((bindGroup, slot) => {

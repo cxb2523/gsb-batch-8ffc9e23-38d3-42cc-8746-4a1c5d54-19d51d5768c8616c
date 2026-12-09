@@ -14,9 +14,10 @@ import { uniqueID } from "../util/uniqueID";
  */
 class TextureState {
     /**
-     * @description The set of textures managed by this state.
+     * @description The set of textures managed by this state. Instance-scoped so that
+     *  independent contexts/compilers never share (and never leak through) one registry.
      */
-    private static TEXTURE_SET: Map<number, BaseTexture> = new Map();
+    private TEXTURE_SET: Map<number, BaseTexture> = new Map();
 
     /**
      * @description The WebGPU context associated with this texture state.
@@ -36,11 +37,50 @@ class TextureState {
      * @returns The texture associated with the given ID.
      */
     getTexture = (textureID: number): BaseTexture => {
-        if (!TextureState.TEXTURE_SET.has(textureID)) {
+        if (!this.TEXTURE_SET.has(textureID)) {
             throw new Error(`[E][TextureState][getTexture] find texture failed, id: ${textureID}`);
         } else {
-            return TextureState.TEXTURE_SET.get(textureID)!;
+            return this.TEXTURE_SET.get(textureID)!;
         }
+    }
+
+    /**
+     * @description whether a texture id is still registered.
+     */
+    hasTexture = (textureID: number): boolean => {
+        return this.TEXTURE_SET.has(textureID);
+    }
+
+    /**
+     * @description destroy every registered texture and empty the registry.
+     */
+    clear = (): void => {
+        Array.from(this.TEXTURE_SET.values()).forEach(t => t.destroy());
+        this.TEXTURE_SET.clear();
+    }
+
+    /**
+     * @description register a texture after it has been constructed.
+     */
+    register = (texture: BaseTexture): BaseTexture => {
+        this.TEXTURE_SET.set(texture.getID(), texture);
+        return texture;
+    }
+
+    /**
+     * @description destroy a texture and drop its registry entry so its gpu memory and
+     *  cached views are reclaimed immediately.
+     * @param textureID the texture to destroy.
+     * @returns true if a texture was found and destroyed.
+     */
+    destroyTexture = (textureID: number): boolean => {
+        const texture = this.TEXTURE_SET.get(textureID);
+        if (!texture) {
+            return false;
+        }
+        texture.destroy();
+        this.TEXTURE_SET.delete(textureID);
+        return true;
     }
 
     /**
@@ -69,8 +109,7 @@ class TextureState {
             mipmapCount: opts.mipmapCount,
             appendixTextureUsages: opts.appendixTextureUsages,
         });
-        TextureState.TEXTURE_SET.set(textureID, texture);
-        return TextureState.TEXTURE_SET.get(textureID) as Texture2D;
+        return this.register(texture) as Texture2D;
     }
 
     /**
@@ -103,8 +142,7 @@ class TextureState {
             mipmapCount: opts.mipmapCount,
             appendixTextureUsages: opts.appendixTextureUsages,
         });
-        TextureState.TEXTURE_SET.set(textureID, texture);
-        return TextureState.TEXTURE_SET.get(textureID) as Texture3D;
+        return this.register(texture) as Texture3D;
     }
 
     /**
@@ -117,8 +155,7 @@ class TextureState {
             id: textureID,
             context: this.context
         });
-        TextureState.TEXTURE_SET.set(textureID, texture);
-        return texture;
+        return this.register(texture) as SurfaceTexture2D;
     }
 
     /**
@@ -151,8 +188,7 @@ class TextureState {
             textureFormat: opts.textureFormat,
             mipmapCount: opts.mipmapCount,
         });
-        TextureState.TEXTURE_SET.set(idx, texture);
-        return TextureState.TEXTURE_SET.get(idx) as Texture2DArray;
+        return this.register(texture) as Texture2DArray;
     }
 
     /**
@@ -188,8 +224,7 @@ class TextureState {
             textureFormat: opts.textureFormat,
             mipmapCount: opts.mipmapCount,
         });
-        TextureState.TEXTURE_SET.set(idx, texture);
-        return TextureState.TEXTURE_SET.get(idx) as TextureCube;
+        return this.register(texture) as TextureCube;
     }
 }
 

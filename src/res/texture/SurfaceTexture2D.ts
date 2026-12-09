@@ -38,6 +38,9 @@ class SurfaceTexture2D extends BaseTexture {
      * surface texture do nothing.
      */
     override getGpuTextureView = (): GPUTextureView => {
+        if (this.destroyed) {
+            throw new Error(`[E][SurfaceTexture2D][getGpuTextureView] texture id:${this.getID()} has been destroyed.`);
+        }
         return this.context.getFrameTextureView();
     }
 
@@ -51,9 +54,24 @@ class SurfaceTexture2D extends BaseTexture {
      * @param [FrameStageFormat] frameStage The frame stage format.
      */
     override getGpuTexture = (): GPUTexture => {
+        if (this.destroyed) {
+            throw new Error(`[E][SurfaceTexture2D][getGpuTexture] texture id:${this.getID()} has been destroyed.`);
+        }
         this.createGpuTexture();
         return this.texture as GPUTexture;
+    }
 
+    /**
+     * @description the swapchain texture is owned by the canvas, so releasing this
+     *  wrapper only drops its own cached views and never destroys the frame texture.
+     */
+    override destroy = (): void => {
+        if (this.destroyed) {
+            return;
+        }
+        this.destroyed = true;
+        this.invalidateViews();
+        this.texture = undefined;
     }
 
     /**

@@ -725,6 +725,28 @@ class Compiler {
     }
 
     /**
+     * @description Destroys a texture and drops its registry entry so its gpu memory and
+     *  cached views are reclaimed immediately. Safe to call while an async upload is in
+     *  flight: the pending upload is rejected and no write/read is left dangling.
+     * @param texture the texture to destroy.
+     * @returns true if the texture was registered and destroyed.
+     */
+    destroyTexture = (texture: BaseTexture): boolean => {
+        if (!texture) {
+            return false;
+        }
+        return this.textureState.destroyTexture(texture.getID());
+    }
+
+    /**
+     * @description Destroys every texture created by this compiler and empties its
+     *  texture registry.
+     */
+    destroyTextures = (): void => {
+        this.textureState.clear();
+    }
+
+    /**
      * @description Creates a 2D texture
      * @param opts 
      * @returns {Texture2D} The created 2D texture.

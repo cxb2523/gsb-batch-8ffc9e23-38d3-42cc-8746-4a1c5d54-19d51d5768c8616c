@@ -128,6 +128,9 @@ class Texture3D extends BaseTexture {
      * @returns 
      */
     override refreshGpuTexture(_cEncoder: GPUCommandEncoder, _frameStage: FrameStageFormat): boolean {
+        if (this.destroyed) {
+            return false;
+        }
         if (!this.texture) {
             this.createGpuTexture();
         }
@@ -137,10 +140,13 @@ class Texture3D extends BaseTexture {
 
     /**
      * @description
-     * @param encoder 
-     * @param frameStage 
+     * @param encoder
+     * @param frameStage
      */
     override getGpuTexture = (): GPUTexture => {
+        if (this.destroyed) {
+            throw new Error(`[E][Texture3D][getGpuTexture] texture id:${this.getID()} has been destroyed.`);
+        }
         if (!this.texture) {
             this.createGpuTexture();
             this.refreshTextureDataSource();
@@ -151,9 +157,12 @@ class Texture3D extends BaseTexture {
     /**
      * @override
      * @function getGpuTextureView
-     * @returns 
+     * @returns
      */
     override getGpuTextureView = (): GPUTextureView => {
+        if (this.destroyed) {
+            throw new Error(`[E][Texture3D][getGpuTextureView] texture id:${this.getID()} has been destroyed.`);
+        }
         switch (this.selectedUsage) {
             case 'RENDER_ATTACHMENT':
                 {
@@ -161,11 +170,20 @@ class Texture3D extends BaseTexture {
                 }
             case 'TEXTURE_BINDING':
                 {
-                    return this.textureBindingView!;
+                    this.ensureTextureBindingView();
+                    return this.getMipView(this.sampledMipLevel, 'all');
                 }
             case 'STORAGE_BINDING':
                 {
-                    const mipView = this.storageBindingView![this.mipCurosr];
+                    this.ensureStorageBindingViews();
+                    const written = this.mipCurosr;
+                    const mipView = this.storageBindingView![written];
+                    this.lastWrittenMipLevel = written;
+                    this.sampledMipLevel = written;
+                    if (this.mipCurosr + 1 < this.mipmapCount) {
+                        this.mipCurosr += 1;
+                    }
+                    this.viewVersion += 1;
                     return mipView;
                 }
             case 'NONE':
@@ -176,13 +194,9 @@ class Texture3D extends BaseTexture {
     }
 
     /**
-     * @description use texture as storage binding for compute shader.
+     * @description create all per-level storage binding views if missing.
      */
-    override useAsStorageBinding = () => {
-        if (!this.isUsageIncludeStorageBinding()) {
-            throw Error(`[E][Texture3D][useAsStorageBinding] ${typeof (this)} has no usage include 'GPUTextureUsage.STORAGE_BINDING', please check.`);
-        }
-        this.selectedUsage = 'STORAGE_BINDING';
+    private ensureStorageBindingViews(): void {
         if (!this.texture) {
             this.createGpuTexture();
         }
@@ -217,6 +231,42 @@ class Texture3D extends BaseTexture {
     }
 
     /**
+     * @description create the multi-level texture binding view if missing.
+     */
+    private ensureTextureBindingView(): void {
+        if (!this.texture) {
+            this.createGpuTexture();
+        }
+        if (!this.textureBindingView) {
+            const desc: GPUTextureViewDescriptor = {
+                baseArrayLayer: 0,
+                arrayLayerCount: 1,
+                dimension: '3d',
+                baseMipLevel: 0,
+                mipLevelCount: this.mipmapCount,
+                aspect: 'all',
+                format: this.textureFormat,
+            };
+            this.textureBindingView = (this.texture as GPUTexture).createView(desc);
+        }
+    }
+
+    /**
+     * @description use texture as storage binding for compute shader.
+     */
+    override useAsStorageBinding = () => {
+        if (!this.isUsageIncludeStorageBinding()) {
+            throw Error(`[E][Texture3D][useAsStorageBinding] ${typeof (this)} has no usage include 'GPUTextureUsage.STORAGE_BINDING', please check.`);
+        }
+        if (this.destroyed) {
+            throw new Error(`[E][Texture3D][useAsStorageBinding] texture id:${this.getID()} has been destroyed.`);
+        }
+        this.selectedUsage = 'STORAGE_BINDING';
+        this.ensureStorageBindingViews();
+        this.viewVersion += 1;
+    }
+
+    /**
      * @description Use the 3D texture as a texture binding.
      * @function useAsTextureBinding
      */
@@ -224,36 +274,12 @@ class Texture3D extends BaseTexture {
         if (!this.isUsageIncludeTextureBinding()) {
             throw Error(`[E][Texture3D][useAsTextureBinding] ${typeof (this)} has no usage include 'GPUTextureUsage.TEXTURE_BINDING', please check.`);
         }
+        if (this.destroyed) {
+            throw new Error(`[E][Texture3D][useAsTextureBinding] texture id:${this.getID()} has been destroyed.`);
+        }
         this.selectedUsage = 'TEXTURE_BINDING';
-        if (!this.texture) {
-            this.createGpuTexture();
-        }
-        if (!this.textureBindingView) {
-            const desc: GPUTextureViewDescriptor = {};
-            desc.baseArrayLayer = 0;
-            desc.arrayLayerCount = 1;
-            desc.dimension = '3d';
-            desc.baseMipLevel = 0;
-            desc.mipLevelCount = this.mipmapCount;
-            switch (this.textureFormat) {
-                case 'depth16unorm':
-                case 'depth24plus':
-                case 'depth32float':
-                case 'stencil8':
-                case 'depth24plus-stencil8':
-                case 'depth32float-stencil8':
-                    {
-                        throw new Error(`[E][Texture3D][useAsTextureBinding] not support texture format.`);
-                    }
-                default: {
-                    desc.aspect = 'all';
-                    break;
-                }
-            }
-            desc.dimension = this.getTextureViewDimension();
-            desc.format = this.textureFormat;
-            this.textureBindingView = (this.texture as GPUTexture).createView(desc);
-        }
+        this.ensureTextureBindingView();
+        this.viewVersion += 1;
     }
 
     /**

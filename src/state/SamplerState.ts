@@ -12,7 +12,7 @@ class SamplerState {
     /**
      * @description The set of samplers managed by this state.
      */
-    private static SAMPLER_SET: Map<number, BaseSampler> = new Map();
+    private SAMPLER_SET: Map<number, BaseSampler> = new Map();
 
     /**
      * @description The WebGPU context associated with this sampler state.
@@ -33,10 +33,10 @@ class SamplerState {
      * @returns The sampler with the specified ID, or undefined if not found.
      */
     getSampler = (samplerID: number): BaseSampler | undefined => {
-        if (!SamplerState.SAMPLER_SET.has(samplerID)) {
+        if (!this.SAMPLER_SET.has(samplerID)) {
             throw new Error(`[E][SamplerState][getSampler] find sampler failed, id: ${samplerID}`);
         }
-        return SamplerState.SAMPLER_SET.get(samplerID);
+        return this.SAMPLER_SET.get(samplerID);
     }
 
     /**
@@ -73,8 +73,8 @@ class SamplerState {
             anisotropy: opts.anisotropy,
             samplerBindingType: opts.samplerBindingType,
         });
-        SamplerState.SAMPLER_SET.set(samplerID, sampler);
-        return SamplerState.SAMPLER_SET.get(samplerID) as TextureSampler;
+        this.SAMPLER_SET.set(samplerID, sampler);
+        return this.SAMPLER_SET.get(samplerID) as TextureSampler;
     }
 
     /**
@@ -113,8 +113,8 @@ class SamplerState {
             anisotropy: opts.anisotropy,
             samplerBindingType: opts.samplerBindingType,
         });
-        SamplerState.SAMPLER_SET.set(samplerID, sampler);
-        return SamplerState.SAMPLER_SET.get(samplerID) as ComparisonSampler;
+        this.SAMPLER_SET.set(samplerID, sampler);
+        return this.SAMPLER_SET.get(samplerID) as ComparisonSampler;
     }
 }
 

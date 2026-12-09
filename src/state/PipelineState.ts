@@ -11,7 +11,7 @@ class PipelineState {
     /**
      * @description The set of pipelines managed by this state.
      */
-    private static PIPELINE_SET: Map<number, BasePipeline> = new Map();
+    private PIPELINE_SET: Map<number, BasePipeline> = new Map();
 
     /**
      * @description The WebGPU context associated with this pipeline state.
@@ -32,10 +32,10 @@ class PipelineState {
      * @returns The pipeline with the specified ID, or undefined if not found.
      */
     getPipeline = (pipelineID: number): BasePipeline | undefined => {
-        if (!PipelineState.PIPELINE_SET.has(pipelineID)) {
+        if (!this.PIPELINE_SET.has(pipelineID)) {
             throw new Error(`[E][PipelineState][getPipeline] find pipeline failed, id: ${pipelineID}`);
         } else {
-            return PipelineState.PIPELINE_SET.get(pipelineID);
+            return this.PIPELINE_SET.get(pipelineID);
         }
     }
 
@@ -49,7 +49,7 @@ class PipelineState {
             context: this.context,
             renderPipelineDescriptor: renderPipelineDescriptor
         });
-        PipelineState.PIPELINE_SET.set(renderPipelineID, pipeline);
+        this.PIPELINE_SET.set(renderPipelineID, pipeline);
         return this.getPipeline(renderPipelineID) as RenderPipeline;
     }
 
@@ -65,7 +65,7 @@ class PipelineState {
             context: this.context,
             computePipelineDescriptor: computePipelineDescriptor
         });
-        PipelineState.PIPELINE_SET.set(computePipelineID, pipeline);
+        this.PIPELINE_SET.set(computePipelineID, pipeline);
         return this.getPipeline(computePipelineID) as ComputePipeline;
     }
 }

@@ -121,6 +121,9 @@ class Texture2DArray extends BaseTexture {
      * @returns Whether the GPU texture was refreshed.
      */
     override refreshGpuTexture(_cEncoder: GPUCommandEncoder, _frameStage: FrameStageFormat): boolean {
+        if (this.destroyed) {
+            return false;
+        }
         if (!this.texture) {
             this.createGpuTexture();
         }
@@ -135,6 +138,9 @@ class Texture2DArray extends BaseTexture {
      * @returns The GPU texture for the 2D texture array.
      */
     override getGpuTexture(): GPUTexture {
+        if (this.destroyed) {
+            throw new Error(`[E][Texture2DArray][getGpuTexture] texture id:${this.getID()} has been destroyed.`);
+        }
         if (!this.texture) {
             this.createGpuTexture();
             this.refreshTextureDataSource();
@@ -147,25 +153,106 @@ class Texture2DArray extends BaseTexture {
      * @returns The GPU texture view for the 2D texture array.
      */
     override getGpuTextureView(): GPUTextureView {
+        if (this.destroyed) {
+            throw new Error(`[E][Texture2DArray][getGpuTextureView] texture id:${this.getID()} has been destroyed.`);
+        }
         switch (this.selectedUsage) {
             case 'RENDER_ATTACHMENT':
                 {
+                    this.ensureRenderAttachmentView();
                     return this.renderAttachmentView!;
                 }
             case 'TEXTURE_BINDING':
                 {
-                    return this.textureBindingView!;
+                    this.ensureTextureBindingView();
+                    // keep the full layer count (cube views require exactly 6) while reading
+                    // the level written last as the view's level 0.
+                    return this.getMipView(this.sampledMipLevel, this.getDefaultAspect(), this.depthOrArrayLayers);
                 }
             case 'STORAGE_BINDING':
                 {
-                    const mipView = this.storageBindingView![this.mipCurosr];
-                    this.nextCursor();
+                    this.ensureStorageBindingViews();
+                    const written = this.mipCurosr;
+                    const mipView = this.storageBindingView![written];
+                    this.lastWrittenMipLevel = written;
+                    this.sampledMipLevel = written;
+                    // never wrap: reject an out-of-range level instead of aliasing another one.
+                    if (this.mipCurosr + 1 < this.mipmapCount) {
+                        this.mipCurosr += 1;
+                    }
+                    this.viewVersion += 1;
                     return mipView;
                 }
             case 'NONE':
             default: {
                 throw new Error(`[E][Texture2DArray][getGpuTextureView] error occurs in get gpu texture array view. for no 'useAs..' function called before compiler.`);
             }
+        }
+    }
+
+    /**
+     * @description create the render attachment view (level 0, one layer) if missing.
+     */
+    private ensureRenderAttachmentView(index: number = 0): void {
+        if (!this.texture) {
+            this.createGpuTexture();
+        }
+        if (!this.renderAttachmentView) {
+            const desc: GPUTextureViewDescriptor = {
+                baseArrayLayer: index,
+                arrayLayerCount: 1,
+                baseMipLevel: 0,
+                mipLevelCount: 1,
+                dimension: this.getTextureViewDimension(),
+                format: this.textureFormat,
+            };
+            this.renderAttachmentView = (this.texture as GPUTexture).createView(desc);
+        }
+    }
+
+    /**
+     * @description create all per-level storage binding views if missing.
+     */
+    private ensureStorageBindingViews(): void {
+        if (!this.texture) {
+            this.createGpuTexture();
+        }
+        if (!this.storageBindingView) {
+            this.storageBindingView = [];
+            const layers = (this.extent3d as GPUExtent3DDict).depthOrArrayLayers;
+            for (let k = 0; k < this.mipmapCount; k++) {
+                const desc: GPUTextureViewDescriptor = {
+                    baseArrayLayer: 0,
+                    arrayLayerCount: layers,
+                    baseMipLevel: k,
+                    mipLevelCount: 1,
+                    aspect: this.getDefaultAspect(),
+                    dimension: this.getTextureViewDimension(),
+                    format: this.textureFormat,
+                };
+                this.storageBindingView[k] = (this.texture as GPUTexture).createView(desc);
+            }
+        }
+    }
+
+    /**
+     * @description create the multi-level texture binding view if missing.
+     */
+    private ensureTextureBindingView(): void {
+        if (!this.texture) {
+            this.createGpuTexture();
+        }
+        if (!this.textureBindingView) {
+            const desc: GPUTextureViewDescriptor = {
+                baseArrayLayer: 0,
+                arrayLayerCount: (this.extent3d as GPUExtent3DDict).depthOrArrayLayers,
+                baseMipLevel: 0,
+                mipLevelCount: this.mipmapCount,
+                aspect: this.getDefaultAspect(),
+                dimension: this.getTextureViewDimension(),
+                format: this.textureFormat,
+            };
+            this.textureBindingView = (this.texture as GPUTexture).createView(desc);
         }
     }
 
@@ -178,53 +265,12 @@ class Texture2DArray extends BaseTexture {
         if (!this.isUsageIncludeStorageBinding()) {
             throw Error(`[E][Texture][useAsStorageBinding] ${typeof (this)} has no usage include 'GPUTextureUsage.STORAGE_BINDING', please check.`);
         }
+        if (this.destroyed) {
+            throw new Error(`[E][Texture2DArray][useAsStorageBinding] texture id:${this.getID()} has been destroyed.`);
+        }
         this.selectedUsage = 'STORAGE_BINDING';
-        if (!this.texture) {
-            this.createGpuTexture();
-        }
-        if (!this.storageBindingView) {
-            this.storageBindingView = [];
-            for (let k = 0; k < this.mipmapCount; k++) {
-                const desc: GPUTextureViewDescriptor = {};
-                desc.baseArrayLayer = 0;
-                desc.arrayLayerCount = (this.extent3d as GPUExtent3DDict).depthOrArrayLayers;
-                desc.baseMipLevel = k;
-                desc.mipLevelCount = 1;
-                switch (this.textureFormat) {
-                    case 'depth16unorm':
-                    case 'depth24plus':
-                    case 'depth32float':
-                        {
-                            desc.aspect = 'depth-only';
-                            desc.mipLevelCount = 1;
-                            break;
-                        }
-                    case 'stencil8':
-                        {
-                            desc.aspect = 'stencil-only';
-                            desc.mipLevelCount = 1;
-                            break;
-                        }
-                    case 'depth24plus-stencil8':
-                    case 'depth32float-stencil8':
-                        {
-                            desc.aspect = 'depth-only';
-                            desc.mipLevelCount = 1;
-                            console.warn(`[W][Texture2D][getGpuTextureView] texture depth24plus-stencil8/depth32float-stencil8 are not 
-                                        recommanded because we cannot guess it's aspect, so we use depth-only force. Therefore, we recommend using 
-                                        depth16unorm'/'depth24plus'/'depth32float' for depth-only and 'stencil8' for stencil-only.`)
-                            break;
-                        };
-                    default: {
-                        desc.aspect = 'all';
-                        break;
-                    }
-                }
-                desc.dimension = this.getTextureViewDimension();
-                desc.format = this.textureFormat;
-                this.storageBindingView[k] = (this.texture as GPUTexture).createView(desc);
-            }
-        }
+        this.ensureStorageBindingViews();
+        this.viewVersion += 1;
     }
 
     /**
@@ -234,50 +280,12 @@ class Texture2DArray extends BaseTexture {
         if (!this.isUsageIncludeTextureBinding()) {
             throw Error(`[E][Texture][useAsTextureBinding] ${typeof (this)} has no usage include 'GPUTextureUsage.TEXTURE_BINDING', please check.`);
         }
+        if (this.destroyed) {
+            throw new Error(`[E][Texture2DArray][useAsTextureBinding] texture id:${this.getID()} has been destroyed.`);
+        }
         this.selectedUsage = 'TEXTURE_BINDING';
-        if (!this.texture) {
-            this.createGpuTexture();
-        }
-        if (!this.textureBindingView) {
-            const desc: GPUTextureViewDescriptor = {};
-            desc.baseArrayLayer = 0;
-            desc.arrayLayerCount = (this.extent3d as GPUExtent3DDict).depthOrArrayLayers;
-            desc.baseMipLevel = 0;
-            desc.mipLevelCount = this.mipmapCount;
-            switch (this.textureFormat) {
-                case 'depth16unorm':
-                case 'depth24plus':
-                case 'depth32float':
-                    {
-                        desc.aspect = 'depth-only';
-                        desc.mipLevelCount = 1;
-                        break;
-                    }
-                case 'stencil8':
-                    {
-                        desc.aspect = 'stencil-only';
-                        desc.mipLevelCount = 1;
-                        break;
-                    }
-                case 'depth24plus-stencil8':
-                case 'depth32float-stencil8':
-                    {
-                        desc.aspect = 'depth-only';
-                        desc.mipLevelCount = 1;
-                        console.warn(`[W][Texture2D][getGpuTextureView] texture depth24plus-stencil8/depth32float-stencil8 are not 
-                                    recommanded because we cannot guess it's aspect, so we use depth-only force. Therefore, we recommend using 
-                                    depth16unorm'/'depth24plus'/'depth32float' for depth-only and 'stencil8' for stencil-only.`)
-                        break;
-                    };
-                default: {
-                    desc.aspect = 'all';
-                    break;
-                }
-            }
-            desc.dimension = this.getTextureViewDimension();
-            desc.format = this.textureFormat;
-            this.textureBindingView = (this.texture as GPUTexture).createView(desc);
-        }
+        this.ensureTextureBindingView();
+        this.viewVersion += 1;
     }
 
     /**
@@ -290,20 +298,15 @@ class Texture2DArray extends BaseTexture {
         if (!this.isUsageIncludeTextureBinding()) {
             throw Error(`[E][Texture][useAsRenderAttachment] ${typeof (this)} has no usage include 'GPUTextureUsage.RENDER_ATTACHMENT', please check.`);
         }
+        if (this.destroyed) {
+            throw new Error(`[E][Texture2DArray][useAsRenderAttachment] texture id:${this.getID()} has been destroyed.`);
+        }
         this.selectedUsage = 'RENDER_ATTACHMENT';
-        if (!this.texture) {
-            this.createGpuTexture();
-        }
-        if (!this.renderAttachmentView) {
-            const desc: GPUTextureViewDescriptor = {};
-            desc.baseArrayLayer = index;
-            desc.arrayLayerCount = 1;
-            desc.baseMipLevel = 0;
-            desc.mipLevelCount = 1;
-            desc.dimension = this.getTextureViewDimension();
-            desc.format = this.textureFormat;
-            this.renderAttachmentView = (this.texture as GPUTexture).createView(desc);
-        }
+        this.ensureRenderAttachmentView(index);
+        this.lastWrittenMipLevel = 0;
+        this.sampledMipLevel = 0;
+        this.mipCurosr = 0;
+        this.viewVersion += 1;
     }
 }
 

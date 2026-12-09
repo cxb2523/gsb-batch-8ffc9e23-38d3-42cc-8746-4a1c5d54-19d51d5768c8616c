@@ -131,11 +131,17 @@ class RenderLet extends BaseLet {
         // support:
         // uniform update
         // texture update
-        const bDirty: boolean = this.uniformHandler('recordingCommandStart', cEncoder, this.bufferState, this.textureState);
+        let bDirty: boolean = this.uniformHandler('recordingCommandStart', cEncoder, this.bufferState, this.textureState);
 
         if (this.colorAttachments.length === 0) {
             console.log(`[E][RenderLet][build] missing color attachment.`);
             return;
+        }
+
+        // A role switch on any bound texture invalidates the cached bind groups and the
+        // render bundle, so they must be rebuilt before drawing on this very frame.
+        if (this.hasTextureViewChanged()) {
+            bDirty = true;
         }
 
         if (bDirty) {
@@ -144,6 +150,8 @@ class RenderLet extends BaseLet {
 
         const bSupportMultiDrawIndirect: boolean = this.context.isSupportMultiDrawIndirect();
 
+        // when the bound views changed, force the render bundle to be re-recorded even if
+        // indirect drawing would otherwise reuse the cached bundle.
         if (!bSupportMultiDrawIndirect && (bDirty || !this.bundleEncoder || !this.renderBundle)) {
             const colorFormats: GPUTextureFormat[] = [];
             this.colorAttachments.forEach(element => {
@@ -175,6 +183,8 @@ class RenderLet extends BaseLet {
             this.renderHandler(bundleEncoder, cEncoder);
 
             this.renderBundle = bundleEncoder.finish();
+            // the bundle now references the current views and mip levels.
+            this.markTextureViewFresh();
         }
 
         const colorAttachments: GPURenderPassColorAttachment[] = [];

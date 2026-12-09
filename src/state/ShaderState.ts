@@ -11,7 +11,7 @@ class ShaderState {
     /**
      * @description The cache of shaders managed by this state.
      */
-    private static CACHE: Map<number, BaseShader> = new Map();
+    private CACHE: Map<number, BaseShader> = new Map();
 
     /**
      * @description The WebGPU context associated with this shader state.
@@ -32,7 +32,7 @@ class ShaderState {
      * @returns True if the shader exists, false otherwise.
      */
     hasKey = (key: number): boolean => {
-        return ShaderState.CACHE.has(key);
+        return this.CACHE.has(key);
     }
 
     /**
@@ -48,15 +48,15 @@ class ShaderState {
         }
     ): VertexShader => {
         const shaderID: number = BaseShader.hash32aID(opts.code, opts.entryPoint);
-        if (!ShaderState.CACHE.has(shaderID)) {
+        if (!this.CACHE.has(shaderID)) {
             const shader: VertexShader = new VertexShader({
                 context: this.context,
                 code: opts.code,
                 entryPoint: opts.entryPoint
             });
-            ShaderState.CACHE.set(shaderID, shader);
+            this.CACHE.set(shaderID, shader);
         }
-        return ShaderState.CACHE.get(shaderID) as VertexShader;
+        return this.CACHE.get(shaderID) as VertexShader;
     }
 
     /**
@@ -71,15 +71,15 @@ class ShaderState {
         }
     ): FragmentShader => {
         const shaderID: number = BaseShader.hash32aID(opts.code, opts.entryPoint);
-        if (!ShaderState.CACHE.has(shaderID)) {
+        if (!this.CACHE.has(shaderID)) {
             const shader = new FragmentShader({
                 context: this.context,
                 code: opts.code,
                 entryPoint: opts.entryPoint
             });
-            ShaderState.CACHE.set(shaderID, shader);
+            this.CACHE.set(shaderID, shader);
         }
-        return ShaderState.CACHE.get(shaderID) as FragmentShader;
+        return this.CACHE.get(shaderID) as FragmentShader;
     }
 
     /**
@@ -94,15 +94,15 @@ class ShaderState {
         }
     ): ComputeShader => {
         const shaderID: number = BaseShader.hash32aID(opts.code, opts.entryPoint);
-        if (!ShaderState.CACHE.has(shaderID)) {
+        if (!this.CACHE.has(shaderID)) {
             const shader = new ComputeShader({
                 context: this.context,
                 code: opts.code,
                 entryPoint: opts.entryPoint
             });
-            ShaderState.CACHE.set(shaderID, shader);
+            this.CACHE.set(shaderID, shader);
         }
-        return ShaderState.CACHE.get(shaderID) as ComputeShader;
+        return this.CACHE.get(shaderID) as ComputeShader;
     }
 }
 

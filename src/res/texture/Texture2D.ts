@@ -81,6 +81,11 @@ class Texture2D extends BaseTexture {
                 this.extent3d
             );
             this.textureData_ = undefined;
+            // level 0 now holds the freshly uploaded texels: sampling must read it.
+            this.lastWrittenMipLevel = 0;
+            this.sampledMipLevel = 0;
+            this.mipCurosr = 0;
+            this.viewVersion += 1;
         }
         else if (this.handler_ && this.isDetphTexture()) {
             const handData = this.handler_();
@@ -100,6 +105,29 @@ class Texture2D extends BaseTexture {
             this.context.getGpuQueue().writeTexture(destination, (handData.detail.rawData as Uint8Array).buffer, dataLayout, oneLayerExtent3d);
             handData.detail.rawData = undefined;
         }
+    }
+
+    /**
+     * @description upload texel data into an explicit mip level asynchronously.
+     *  While the upload is pending the level keeps its previous content; `waitForUploads`
+     *  resolves once the level has been fully written and sampling has switched to it.
+     * @param level destination mip level.
+     * @param data texel data for the level.
+     * @param layout optional bytes/rows layout, defaults to the level's own layout.
+     */
+    uploadMipLevel = (
+        level: number,
+        data: TypedArray1DFormat,
+        layout?: GPUTexelCopyBufferLayout,
+    ): Promise<void> => {
+        if (this.isDetphTexture()) {
+            throw new Error(`[E][Texture2D][uploadMipLevel] depth texture does not allow cpu upload, id:${this.getID()}.`);
+        }
+        const w = Math.max(this.width >> level, 1);
+        const h = Math.max(this.height >> level, 1);
+        const copyExtent: GPUExtent3DDict = { width: w, height: h, depthOrArrayLayers: 1 };
+        const dataLayout: GPUTexelCopyBufferLayout = layout || this.getTexelCopyBufferLayout(w, h);
+        return this.enqueueMipUpload(level, data as GPUAllowSharedBufferSource, dataLayout, copyExtent);
     }
 
     /**
@@ -125,6 +153,9 @@ class Texture2D extends BaseTexture {
      * @returns A boolean indicating whether the GPU texture was refreshed.
      */
     override refreshGpuTexture(_cEncoder: GPUCommandEncoder, _frameStage: FrameStageFormat): boolean {
+        if (this.destroyed) {
+            return false;
+        }
         if (!this.texture) {
             this.createGpuTexture();
         }
@@ -139,6 +170,9 @@ class Texture2D extends BaseTexture {
      * @returns The GPU texture for the 2D texture.
      */
     override getGpuTexture = (): GPUTexture => {
+        if (this.destroyed) {
+            throw new Error(`[E][Texture2D][getGpuTexture] texture id:${this.getID()} has been destroyed.`);
+        }
         if (!this.texture) {
             this.createGpuTexture();
             this.refreshTextureDataSource();
@@ -153,22 +187,43 @@ class Texture2D extends BaseTexture {
      * @returns The GPU texture view for the 2D texture.
      */
     override getGpuTextureView = (): GPUTextureView => {
+        if (this.destroyed) {
+            throw new Error(`[E][Texture2D][getGpuTextureView] texture id:${this.getID()} has been destroyed.`);
+        }
         switch (this.selectedUsage) {
             case 'RENDER_ATTACHMENT':
                 {
+                    this.ensureRenderAttachmentView();
                     return this.renderAttachmentView!;
                 }
             case 'TEXTURE_BINDING':
                 {
-                    return this.textureBindingView!;
+                    this.ensureTextureBindingView();
+                    // Sample the level written most recently, never a half-written one:
+                    // while an async upload is in flight for the newest level, read the
+                    // level that was fully written before it, until the upload settles.
+                    if (this.pendingUploadCount === 0) {
+                        this.sampledMipLevel = this.lastWrittenMipLevel;
+                    }
+                    return this.getMipView(this.sampledMipLevel, this.getDefaultAspect());
                 }
             case 'STORAGE_BINDING':
                 {
-                    const mipView = this.storageBindingView![this.mipCurosr];
+                    this.ensureStorageBindingViews();
+                    // this view is the level being written now; sampling must follow it.
+                    const written = this.mipCurosr;
+                    const mipView = this.storageBindingView![written];
+                    // a compute pass fully writes this level before the next sample.
+                    this.lastWrittenMipLevel = written;
+                    this.sampledMipLevel = written;
                     // https://github.com/pipegpu/pipegpu.core/issues/16
+                    // internal auto-sequencing: advance to the next level, wrapping back to 0
+                    // after the last one so a per-frame full mip chain fill keeps working.
+                    // (An explicit out-of-range cursor() request is still rejected.)
                     if (this.autoIncrementMipLevelInStorageBindingUse) {
-                        this.nextCursor();
+                        this.mipCurosr = (written + 1) % this.mipmapCount;
                     }
+                    this.viewVersion += 1;
                     return mipView;
                 }
             case 'NONE':
@@ -179,15 +234,29 @@ class Texture2D extends BaseTexture {
     }
 
     /**
-     * @description Use the 2D texture as a storage binding.
-     * e.g use texture as storage binding for compute shader
-     * @function useAsStorageBinding
+     * @description create the render attachment view (level 0, single level) if missing.
      */
-    override useAsStorageBinding = () => {
-        if (!this.isUsageIncludeStorageBinding()) {
-            throw Error(`[E][Texture][useAsStorageBinding] ${typeof (this)} has no usage include 'GPUTextureUsage.STORAGE_BINDING', please check.`);
+    private ensureRenderAttachmentView = (): void => {
+        if (!this.texture) {
+            this.createGpuTexture();
         }
-        this.selectedUsage = 'STORAGE_BINDING';
+        if (!this.renderAttachmentView) {
+            const desc: GPUTextureViewDescriptor = {
+                baseArrayLayer: 0,
+                arrayLayerCount: 1,
+                baseMipLevel: 0,
+                mipLevelCount: 1,
+                dimension: this.getTextureViewDimension(),
+                format: this.textureFormat,
+            };
+            this.renderAttachmentView = (this.texture as GPUTexture).createView(desc);
+        }
+    }
+
+    /**
+     * @description create all per-level storage binding views if missing.
+     */
+    private ensureStorageBindingViews = (): void => {
         if (!this.texture) {
             this.createGpuTexture();
         }
@@ -219,8 +288,8 @@ class Texture2D extends BaseTexture {
                         {
                             desc.aspect = 'depth-only';
                             desc.mipLevelCount = 1;
-                            console.warn(`[W][Texture2D][getGpuTextureView] texture depth24plus-stencil8/depth32float-stencil8 are not 
-                                    recommanded because we cannot guess it's aspect, so we use depth-only force. Therefore, we recommend using 
+                            console.warn(`[W][Texture2D][getGpuTextureView] texture depth24plus-stencil8/depth32float-stencil8 are not
+                                    recommanded because we cannot guess it's aspect, so we use depth-only force. Therefore, we recommend using
                                     depth16unorm'/'depth24plus'/'depth32float' for depth-only and 'stencil8' for stencil-only.`)
                             break;
                         };
@@ -237,14 +306,10 @@ class Texture2D extends BaseTexture {
     }
 
     /**
-     * @description Use the 2D texture as a texture binding.
-     * @function useAsTextureBinding
+     * @description create the multi-level texture binding view if missing. Kept for
+     *  callers that still want a full-mip sampling view; per-level sampling uses getMipView.
      */
-    override useAsTextureBinding = () => {
-        if (!this.isUsageIncludeTextureBinding()) {
-            throw Error(`[E][Texture][useAsTextureBinding] ${typeof (this)} has no usage include 'GPUTextureUsage.TEXTURE_BINDING', please check.`);
-        }
-        this.selectedUsage = 'TEXTURE_BINDING';
+    private ensureTextureBindingView = (): void => {
         if (!this.texture) {
             this.createGpuTexture();
         }
@@ -254,40 +319,44 @@ class Texture2D extends BaseTexture {
             desc.arrayLayerCount = 1;
             desc.baseMipLevel = 0;
             desc.mipLevelCount = this.mipmapCount;
-            switch (this.textureFormat) {
-                case 'depth16unorm':
-                case 'depth24plus':
-                case 'depth32float':
-                    {
-                        desc.aspect = 'depth-only';
-                        desc.mipLevelCount = 1;
-                        break;
-                    }
-                case 'stencil8':
-                    {
-                        desc.aspect = 'stencil-only';
-                        desc.mipLevelCount = 1;
-                        break;
-                    }
-                case 'depth24plus-stencil8':
-                case 'depth32float-stencil8':
-                    {
-                        desc.aspect = 'depth-only';
-                        desc.mipLevelCount = 1;
-                        console.warn(`[W][Texture2D][getGpuTextureView] texture depth24plus-stencil8/depth32float-stencil8 are not 
-                                recommanded because we cannot guess it's aspect, so we use depth-only force. Therefore, we recommend using 
-                                depth16unorm'/'depth24plus'/'depth32float' for depth-only and 'stencil8' for stencil-only.`)
-                        break;
-                    };
-                default: {
-                    desc.aspect = 'all';
-                    break;
-                }
-            }
+            desc.aspect = this.getDefaultAspect();
             desc.dimension = this.getTextureViewDimension();
             desc.format = this.textureFormat;
             this.textureBindingView = (this.texture as GPUTexture).createView(desc);
         }
+    }
+
+    /**
+     * @description Use the 2D texture as a storage binding.
+     * e.g use texture as storage binding for compute shader
+     * @function useAsStorageBinding
+     */
+    override useAsStorageBinding = () => {
+        if (!this.isUsageIncludeStorageBinding()) {
+            throw Error(`[E][Texture][useAsStorageBinding] ${typeof (this)} has no usage include 'GPUTextureUsage.STORAGE_BINDING', please check.`);
+        }
+        if (this.destroyed) {
+            throw new Error(`[E][Texture2D][useAsStorageBinding] texture id:${this.getID()} has been destroyed.`);
+        }
+        this.selectedUsage = 'STORAGE_BINDING';
+        this.ensureStorageBindingViews();
+        this.viewVersion += 1;
+    }
+
+    /**
+     * @description Use the 2D texture as a texture binding.
+     * @function useAsTextureBinding
+     */
+    override useAsTextureBinding = () => {
+        if (!this.isUsageIncludeTextureBinding()) {
+            throw Error(`[E][Texture][useAsTextureBinding] ${typeof (this)} has no usage include 'GPUTextureUsage.TEXTURE_BINDING', please check.`);
+        }
+        if (this.destroyed) {
+            throw new Error(`[E][Texture2D][useAsTextureBinding] texture id:${this.getID()} has been destroyed.`);
+        }
+        this.selectedUsage = 'TEXTURE_BINDING';
+        this.ensureTextureBindingView();
+        this.viewVersion += 1;
     }
 
     /**
@@ -298,20 +367,16 @@ class Texture2D extends BaseTexture {
         if (!this.isUsageIncludeTextureBinding()) {
             throw Error(`[E][Texture][useAsRenderAttachment] ${typeof (this)} has no usage include 'GPUTextureUsage.RENDER_ATTACHMENT', please check.`);
         }
+        if (this.destroyed) {
+            throw new Error(`[E][Texture2D][useAsRenderAttachment] texture id:${this.getID()} has been destroyed.`);
+        }
         this.selectedUsage = 'RENDER_ATTACHMENT';
-        if (!this.texture) {
-            this.createGpuTexture();
-        }
-        if (!this.renderAttachmentView) {
-            const desc: GPUTextureViewDescriptor = {};
-            desc.baseArrayLayer = 0;
-            desc.arrayLayerCount = 1;
-            desc.baseMipLevel = 0;
-            desc.mipLevelCount = 1;
-            desc.dimension = this.getTextureViewDimension();
-            desc.format = this.textureFormat;
-            this.renderAttachmentView = (this.texture as GPUTexture).createView(desc);
-        }
+        this.ensureRenderAttachmentView();
+        // drawing into a render attachment always targets level 0.
+        this.lastWrittenMipLevel = 0;
+        this.sampledMipLevel = 0;
+        this.mipCurosr = 0;
+        this.viewVersion += 1;
     }
 }
 

@@ -17,7 +17,7 @@ class BufferState {
     /**
      * @description BufferState manages the creation and storage of various GPU buffer types.
      */
-    private static BUFFER_SET: Map<number, BaseBuffer> = new Map();
+    private BUFFER_SET: Map<number, BaseBuffer> = new Map();
 
     /**
      * @description The context associated with this BufferState instance.
@@ -36,11 +36,11 @@ class BufferState {
      * @description Retrieves a buffer by its ID.
      */
     getBuffer = (bufferID: number): BaseBuffer => {
-        if (!BufferState.BUFFER_SET.has(bufferID)) {
+        if (!this.BUFFER_SET.has(bufferID)) {
             throw new Error(`[E][BufferState][getBuffer] find buffer failed.`);
         }
         else {
-            return BufferState.BUFFER_SET.get(bufferID)!;
+            return this.BUFFER_SET.get(bufferID)!;
         }
     }
 
@@ -66,8 +66,8 @@ class BufferState {
             rawData: opts.rawData,
             handler: opts.handler
         });
-        BufferState.BUFFER_SET.set(bufferID, buffer);
-        return BufferState.BUFFER_SET.get(bufferID) as UniformBuffer;
+        this.BUFFER_SET.set(bufferID, buffer);
+        return this.BUFFER_SET.get(bufferID) as UniformBuffer;
     }
 
     /**
@@ -94,8 +94,8 @@ class BufferState {
             rawDataArray: opts.rawDataArray,
             handler: opts.handler
         });
-        BufferState.BUFFER_SET.set(bufferID, buffer);
-        return BufferState.BUFFER_SET.get(bufferID) as MapBuffer;
+        this.BUFFER_SET.set(bufferID, buffer);
+        return this.BUFFER_SET.get(bufferID) as MapBuffer;
     }
 
     /**
@@ -122,8 +122,8 @@ class BufferState {
             bufferUsageFlags: opts.bufferUsageFlags,
             handler: opts.handler
         });
-        BufferState.BUFFER_SET.set(bufferID, buffer);
-        return BufferState.BUFFER_SET.get(bufferID) as StorageBuffer;
+        this.BUFFER_SET.set(bufferID, buffer);
+        return this.BUFFER_SET.get(bufferID) as StorageBuffer;
     }
 
     /**
@@ -148,8 +148,8 @@ class BufferState {
             rawDataArray: opts.rawDataArray,
             handler: opts.handler
         });
-        BufferState.BUFFER_SET.set(bufferID, buffer);
-        return BufferState.BUFFER_SET.get(bufferID) as IndexedBuffer;
+        this.BUFFER_SET.set(bufferID, buffer);
+        return this.BUFFER_SET.get(bufferID) as IndexedBuffer;
     }
 
     /**
@@ -174,8 +174,8 @@ class BufferState {
             rawData: opts.rawData,
             handler: opts.handler
         });
-        BufferState.BUFFER_SET.set(bufferID, buffer);
-        return BufferState.BUFFER_SET.get(bufferID) as VertexBuffer;
+        this.BUFFER_SET.set(bufferID, buffer);
+        return this.BUFFER_SET.get(bufferID) as VertexBuffer;
     }
 
     /**
@@ -200,8 +200,8 @@ class BufferState {
             rawDataArr: opts.rawDataArr,
             handler: opts.handler
         });
-        BufferState.BUFFER_SET.set(bufferID, buffer);
-        return BufferState.BUFFER_SET.get(bufferID) as IndirectBuffer;
+        this.BUFFER_SET.set(bufferID, buffer);
+        return this.BUFFER_SET.get(bufferID) as IndirectBuffer;
     }
 }
 

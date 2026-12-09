@@ -14,7 +14,7 @@ class AttachmentState {
     /**
      * @description
      */
-    private static ATTACHMENT_SET: Map<number, BaseAttachment> = new Map();
+    private ATTACHMENT_SET: Map<number, BaseAttachment> = new Map();
 
     /**
      * @description
@@ -35,10 +35,10 @@ class AttachmentState {
      * @returns 
      */
     getAttachment = (attachmentID: number): BaseAttachment | undefined => {
-        if (!AttachmentState.ATTACHMENT_SET.has(attachmentID)) {
+        if (!this.ATTACHMENT_SET.has(attachmentID)) {
             throw new Error(`[E]][AttachmentState][getAttachment] find attachment id: ${attachmentID} failed.`);
         }
-        return AttachmentState.ATTACHMENT_SET.get(attachmentID);
+        return this.ATTACHMENT_SET.get(attachmentID);
     }
 
     /**
@@ -55,7 +55,7 @@ class AttachmentState {
         }
     ): ColorAttachment => {
         const colorAttachmentID: number = uniqueID();
-        if (!AttachmentState.ATTACHMENT_SET.has(colorAttachmentID)) {
+        if (!this.ATTACHMENT_SET.has(colorAttachmentID)) {
             const colorAttachment: ColorAttachment = new ColorAttachment({
                 id: colorAttachmentID,
                 context: this.context,
@@ -64,9 +64,9 @@ class AttachmentState {
                 colorLoadStoreFormat: opts.colorLoadStoreFormat,
                 clearColor: opts.clearColor
             });
-            AttachmentState.ATTACHMENT_SET.set(colorAttachmentID, colorAttachment);
+            this.ATTACHMENT_SET.set(colorAttachmentID, colorAttachment);
         }
-        return AttachmentState.ATTACHMENT_SET.get(colorAttachmentID) as ColorAttachment;
+        return this.ATTACHMENT_SET.get(colorAttachmentID) as ColorAttachment;
     }
 
     /**
@@ -90,7 +90,7 @@ class AttachmentState {
         }
     ): DepthStencilAttachment => {
         const depthStencilAttachmentID: number = uniqueID();
-        if (!AttachmentState.ATTACHMENT_SET.has(depthStencilAttachmentID)) {
+        if (!this.ATTACHMENT_SET.has(depthStencilAttachmentID)) {
             const depthStencilAttachment: DepthStencilAttachment = new DepthStencilAttachment({
                 id: depthStencilAttachmentID,
                 context: this.context,
@@ -106,9 +106,9 @@ class AttachmentState {
                 stencilReadOnly: opts.stencilReadOnly,
                 stencilClearValue: opts.stencilClearValue,
             });
-            AttachmentState.ATTACHMENT_SET.set(depthStencilAttachmentID, depthStencilAttachment);
+            this.ATTACHMENT_SET.set(depthStencilAttachmentID, depthStencilAttachment);
         }
-        return AttachmentState.ATTACHMENT_SET.get(depthStencilAttachmentID) as DepthStencilAttachment;
+        return this.ATTACHMENT_SET.get(depthStencilAttachmentID) as DepthStencilAttachment;
     }
 }
 

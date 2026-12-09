@@ -333,22 +333,69 @@ abstract class BaseTexture {
     protected texture: GPUTexture | undefined;
 
     /**
-     * 
+     * @description the currently selected mip level used by the storage binding role.
+     *  This cursor is owned by the texture instance itself, so alternating
+     *  between several textures never crosses wires.
      */
     protected mipCurosr: number = 0;
 
     /**
-     * 
+     *
      */
     protected mipmapCount: number = 1;
 
     /**
-     * 
+     *
      */
     protected maxMipmapCount: number = 1;
 
     /**
-     * 
+     * @description the mip level that was written most recently, either by a render
+     *  pass (level 0) or by a storage write through the cursor.
+     */
+    protected lastWrittenMipLevel: number = 0;
+
+    /**
+     * @description the level that sampling currently reads. It advances to the newest
+     *  fully-uploaded level only after the upload settles, so a half-written upload is
+     *  never sampled.
+     */
+    protected sampledMipLevel: number = 0;
+
+    /**
+     * @description bumped whenever the underlying gpu texture or any of its cached
+     *  views change. Lets build-time bind group / render bundle caches detect a
+     *  stale view and rebuild on the very first frame after a role switch.
+     */
+    protected viewVersion: number = 0;
+
+    /**
+     * @description set once destroy() runs. All further resource access is rejected.
+     */
+    protected destroyed: boolean = false;
+
+    /**
+     * @description number of asynchronous mip uploads that have not settled yet.
+     */
+    protected pendingUploadCount: number = 0;
+
+    /**
+     * @description waiters resolved when the last pending upload settles.
+     */
+    private pendingUploadWaiters: Array<() => void> = [];
+
+    /**
+     * @description rejects a pending upload wait when the texture is destroyed.
+     */
+    private pendingUploadRejecters: Array<(e: Error) => void> = [];
+
+    /**
+     * @description per-level sampling views created on demand by getMipView().
+     */
+    protected mipViews: Map<number, GPUTextureView> = new Map();
+
+    /**
+     *
      */
     protected extent3d: GPUExtent3D;
 
@@ -432,6 +479,42 @@ abstract class BaseTexture {
         } else {
             this.mipmapCount = opts.mipmapCount || this.maxMipmapCount;
         }
+    }
+
+    /**
+     * @description the mip level that should be sampled / read next.
+     *  It always mirrors the last written level so sampling observes fresh data.
+     */
+    get CurrentMipLevel(): number {
+        return this.lastWrittenMipLevel;
+    }
+
+    /**
+     * @description number of mip levels actually allocated for this texture.
+     */
+    get MipLevelCount(): number {
+        return this.mipmapCount;
+    }
+
+    /**
+     * @description version of the current texture/view set, used by build cache.
+     */
+    get ViewVersion(): number {
+        return this.viewVersion;
+    }
+
+    /**
+     * @description true after destroy() has been invoked.
+     */
+    get IsDestroyed(): boolean {
+        return this.destroyed;
+    }
+
+    /**
+     * @description true while any asynchronous mip upload is still in flight.
+     */
+    get HasPendingUpload(): boolean {
+        return this.pendingUploadCount > 0;
     }
 
     /**
@@ -553,17 +636,316 @@ abstract class BaseTexture {
 
     /**
      * @description
-     *  cursor to next view
+     *  cursor to next view. Stops at the last level instead of wrapping silently,
+     *  so an out-of-range request can never alias another mip level.
+     * @returns the mip level the cursor now points at.
      */
-    nextCursor = (): void => {
-        this.mipCurosr = (++this.mipCurosr) % this.mipmapCount;
+    nextCursor = (): number => {
+        if (this.mipCurosr + 1 >= this.mipmapCount) {
+            throw new RangeError(`[E][BaseTexture][nextCursor] texture id:${this.id} mip ${
+                this.mipCurosr + 1} exceeds actual mipmap count ${this.mipmapCount}.`);
+        }
+        this.mipCurosr += 1;
+        return this.mipCurosr;
     }
 
     /**
-     * @param absCursor 
+     * @description move the storage-binding cursor to an absolute mip level.
+     *  Never wraps: an out-of-range level is rejected explicitly.
+     * @param absCursor the requested mip level.
+     * @returns the mip level the cursor now points at.
      */
-    cursor = (absCursor: number): void => {
-        this.mipCurosr = absCursor % this.mipmapCount;
+    cursor = (absCursor: number): number => {
+        this.assertMipLevel(absCursor);
+        this.mipCurosr = absCursor;
+        // The storage-binding view is cached per level; moving the cursor changes which
+        // view the next build binds, so invalidate cached bind groups / bundles now.
+        this.viewVersion += 1;
+        return this.mipCurosr;
+    }
+
+    /**
+     * @description current storage-binding cursor.
+     */
+    getCursor = (): number => {
+        return this.mipCurosr;
+    }
+
+    /**
+     * @description mark `level` as the most recently written mip level. Sampling will
+     *  then read this level, and the cursor is aligned to it so a later storage write
+     *  continues from the same place.
+     * @param level the written mip level.
+     */
+    markMipLevelWritten = (level: number): void => {
+        this.assertMipLevel(level);
+        this.lastWrittenMipLevel = level;
+        this.mipCurosr = level;
+        // A synchronous render/storage write completes before the next sample, so
+        // sampling may switch to it immediately.
+        this.sampledMipLevel = level;
+        this.viewVersion += 1;
+    }
+
+    /**
+     * @description assert a mip level is inside the texture's actual level range.
+     * @param level the level to validate.
+     */
+    assertMipLevel = (level: number): void => {
+        if (!Number.isInteger(level) || level < 0 || level >= this.mipmapCount) {
+            throw new RangeError(`[E][BaseTexture] texture id:${this.id} requested mip level ${level} is out of range [0, ${
+                this.mipmapCount - 1}].`);
+        }
+    }
+
+    /**
+     * @description create (or reuse) a sampling view for one mip level, so sampling can
+     *  read exactly the level that was written last instead of level 0.
+     * @param level the mip level to sample.
+     * @param aspect the view aspect, defaults to `all`.
+     * @param layerCount optional array layer count; defaults to the texture's full layer
+     *  count (still one level), so `texture_2d_array` / cube sampling stays compatible.
+     */
+    /**
+     * @description create (or reuse) a sampling view that starts at mip `level`, so a
+     *  shader's explicit level 0 reads exactly the level that was written last. The view
+     *  spans `level .. mipmapCount - 1` so auto-LOD (`textureSample`) can still traverse
+     *  the remaining chain, while explicit `textureSampleLevel(.., 0)` reads the written
+     *  level and a sticky LOD keeps returning it.
+     * @param level the mip level to expose as the sampling view's level 0.
+     * @param aspect the view aspect, defaults to `all`.
+     * @param layerCount optional array layer count; defaults to the texture's full layer
+     *  count, so `texture_2d_array` / cube sampling stays compatible.
+     */
+    getMipView = (level: number, aspect: GPUTextureAspect = 'all', layerCount?: number): GPUTextureView => {
+        this.assertMipLevel(level);
+        if (!this.texture) {
+            this.createGpuTexture();
+        }
+        const layers = layerCount || this.depthOrArrayLayers;
+        const key = level * 64 + layers * 8 + (aspect === 'depth-only' ? 1 : aspect === 'stencil-only' ? 2 : 0);
+        let view = this.mipViews.get(key);
+        if (!view) {
+            const desc: GPUTextureViewDescriptor = {
+                baseArrayLayer: 0,
+                arrayLayerCount: layers,
+                baseMipLevel: level,
+                mipLevelCount: this.mipmapCount - level,
+                aspect: aspect,
+                dimension: this.getTextureViewDimension(),
+                format: this.textureFormat,
+            };
+            view = (this.texture as GPUTexture).createView(desc);
+            this.mipViews.set(key, view);
+        }
+        return view;
+    }
+
+    /**
+     * @description create (or reuse) a strict single-level sampling view. Used where the
+     *  sampler must read exactly one known level (e.g. storage-texture style reads).
+     * @param level the mip level to read.
+     * @param aspect the view aspect, defaults to `all`.
+     */
+    getSingleMipView = (level: number, aspect: GPUTextureAspect = 'all'): GPUTextureView => {
+        this.assertMipLevel(level);
+        if (!this.texture) {
+            this.createGpuTexture();
+        }
+        const key = -((level * 8) + (aspect === 'depth-only' ? 1 : aspect === 'stencil-only' ? 2 : 0)) - 1;
+        let view = this.mipViews.get(key);
+        if (!view) {
+            const desc: GPUTextureViewDescriptor = {
+                baseArrayLayer: 0,
+                arrayLayerCount: this.depthOrArrayLayers,
+                baseMipLevel: level,
+                mipLevelCount: 1,
+                aspect: aspect,
+                dimension: this.getTextureViewDimension(),
+                format: this.textureFormat,
+            };
+            view = (this.texture as GPUTexture).createView(desc);
+            this.mipViews.set(key, view);
+        }
+        return view;
+    }
+
+    /**
+     * @description resolve the aspect used by storage/sampling views for this format.
+     */
+    protected getDefaultAspect = (): GPUTextureAspect => {
+        switch (this.textureFormat) {
+            case 'depth16unorm':
+            case 'depth24plus':
+            case 'depth32float':
+                return 'depth-only';
+            case 'stencil8':
+                return 'stencil-only';
+            case 'depth24plus-stencil8':
+            case 'depth32float-stencil8':
+                return 'depth-only';
+            default:
+                return 'all';
+        }
+    }
+
+    /**
+     * @description every gpu view cached by this texture, cleared by invalidateViews().
+     *  Subclasses extend this with their own caches.
+     */
+    protected collectCachedViews = (): GPUTextureView[] => {
+        const views: GPUTextureView[] = [];
+        if (this.textureBindingView) {
+            views.push(this.textureBindingView);
+        }
+        if (this.renderAttachmentView) {
+            views.push(this.renderAttachmentView);
+        }
+        if (this.storageBindingView) {
+            views.push(...this.storageBindingView);
+        }
+        this.mipViews.forEach(v => views.push(v));
+        return views;
+    }
+
+    /**
+     * @description drop all cached views so they can be recreated against the current
+     *  gpu texture. Bumps the view version so build-time caches rebuild.
+     */
+    invalidateViews = (): void => {
+        this.textureBindingView = undefined;
+        this.renderAttachmentView = undefined;
+        this.storageBindingView = undefined;
+        this.mipViews.clear();
+        this.viewVersion += 1;
+    }
+
+    /**
+     * @description schedule an asynchronous upload of texel data into one mip level.
+     *  While the upload is pending the texture keeps its previous fully-written content;
+     *  the copy is enqueued only when the upload settles (next macrotask, before the next
+     *  frame), so a sample issued in the same tick can never read a half-written level.
+     *  `waitForUploads()` resolves once the copy is enqueued and the level is committed.
+     * @param level destination mip level.
+     * @param data texel data for that level.
+     * @param layout bytes/rows layout of `data`.
+     * @param copyExtent size of the region written, in texels.
+     * @returns a promise resolved once the upload has committed; rejected on destroy.
+     */
+    protected enqueueMipUpload = (
+        level: number,
+        data: GPUAllowSharedBufferSource,
+        layout: GPUTexelCopyBufferLayout,
+        copyExtent: GPUExtent3DDict
+    ): Promise<void> => {
+        if (this.destroyed) {
+            return Promise.reject(new Error(`[E][BaseTexture][enqueueMipUpload] texture id:${this.id} is destroyed.`));
+        }
+        this.assertMipLevel(level);
+        if (!this.texture) {
+            this.createGpuTexture();
+        }
+
+        // Do NOT enqueue the gpu copy yet: while the upload is pending the texture must
+        // still hold its previous fully-written content, so a concurrent/same-tick sample
+        // can never observe a half-written level. The copy is only enqueued when the
+        // upload settles (see finish below), which happens before any later frame.
+        const destination: GPUTexelCopyTextureInfo = { texture: this.texture!, mipLevel: level, origin: [0, 0, 0] };
+
+        this.pendingUploadCount += 1;
+        return new Promise<void>((resolve, reject) => {
+            let settled = false;
+            const finish = (e?: unknown) => {
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                if (e || this.destroyed) {
+                    // cancelled (destroy) or failed: do not commit a write into a dead
+                    // texture, and surface the failure to the caller.
+                    this.settleMipUpload();
+                    reject(e instanceof Error ? e : new Error(
+                        String(e || `[E][BaseTexture] texture id:${this.id} destroyed while uploading.`)));
+                    return;
+                }
+                // commit: enqueue the copy now that the pending window is closing. This
+                // runs before the next submitted frame, so the level is fully written by
+                // the time sampling can read it.
+                this.context.getGpuQueue().writeTexture(destination, data, layout, copyExtent);
+                this.lastWrittenMipLevel = level;
+                this.mipCurosr = level;
+                this.viewVersion += 1;
+                this.settleMipUpload();
+                resolve();
+            };
+            this.pendingUploadWaiters.push(() => finish());
+            this.pendingUploadRejecters.push((e: Error) => finish(e));
+            // stay "pending" until the next macrotask: a same-tick destroy can observe and
+            // cancel it, and a same-tick sample keeps reading the previous level.
+            setTimeout(() => finish(), 0);
+        });
+    }
+
+    /**
+     * @description resolve an async mip upload. Called by the owner of the upload once
+     *  the data is known to be enqueued / complete.
+     */
+    protected settleMipUpload = (): void => {
+        if (this.pendingUploadCount === 0) {
+            return;
+        }
+        this.pendingUploadCount -= 1;
+        if (this.pendingUploadCount === 0) {
+            const waiters = this.pendingUploadWaiters.splice(0);
+            this.pendingUploadRejecters.splice(0);
+            waiters.forEach(w => w());
+        }
+    }
+
+    /**
+     * @description wait until every in-flight upload of this texture has settled.
+     *  Rejects if the texture gets destroyed while waiting.
+     */
+    waitForUploads = (): Promise<void> => {
+        if (this.destroyed) {
+            return Promise.reject(new Error(`[E][BaseTexture][waitForUploads] texture id:${this.id} is destroyed.`));
+        }
+        if (this.pendingUploadCount === 0) {
+            return Promise.resolve();
+        }
+        return new Promise<void>((resolve, reject) => {
+            this.pendingUploadWaiters.push(resolve);
+            this.pendingUploadRejecters.push(reject);
+        });
+    }
+
+    /**
+     * @description destroy the gpu texture, release every cached view and reject any
+     *  in-flight upload waiters. Idempotent; the registry entry is removed by TextureState.
+     */
+    destroy = (): void => {
+        if (this.destroyed) {
+            return;
+        }
+        this.destroyed = true;
+        // reject all pending upload waiters so callers do not hang on a dead texture.
+        const rejecters = this.pendingUploadRejecters.splice(0);
+        this.pendingUploadWaiters.splice(0);
+        rejecters.forEach(r => r(new Error(`[E][BaseTexture][destroy] texture id:${this.id} destroyed while uploading.`)));
+        this.pendingUploadCount = 0;
+
+        this.invalidateViews();
+        this.mipViews.clear();
+
+        this.texture?.destroy();
+        this.texture = undefined;
+    }
+
+    /**
+     * @description number of gpu objects this texture currently holds, for diagnostics.
+     */
+    getCachedViewCount = (): number => {
+        return this.collectCachedViews().length;
     }
 
     /**
